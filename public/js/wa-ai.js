@@ -44,7 +44,7 @@
       return `<section class="wa-ai-sec">
         <div class="wa-ai-provider">
           <div><b>${esc(cfg.model)}</b><small>${esc(cfg.baseUrl)} &middot; key ${esc(cfg.keyMask)}</small>
-            <small>Sees pictures: needs a vision model &middot; Voice notes: ${esc(cfg.sttModel || 'whisper-1')} &middot; Draws pictures: ${cfg.imageModel ? esc(cfg.imageModel) : 'off'}</small></div>
+            <small>Sees pictures: needs a vision model &middot; Voice notes: ${esc(cfg.sttModel || 'whisper-1')} &middot; Draws pictures: ${cfg.imageModel ? esc(cfg.imageModel) : 'off'} &middot; Speaks: ${cfg.ttsModel ? esc(cfg.ttsModel) : 'off'}</small></div>
           <button class="wa-btn ghost sm" id="aiEdit">Change</button>
         </div>
         <p class="wa-note">Requests go straight from this server to your provider. Message text is only sent when you press a button below.</p>
@@ -58,6 +58,8 @@
       <label class="wa-field"><span>API key</span><input id="aiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false"></label>
       <label class="wa-field"><span>Image model (optional): lets the AI draw pictures when someone asks</span><input id="aiImgModel" placeholder="gpt-image-1" value="${esc((cfg && cfg.imageModel) || '')}" autocomplete="off" spellcheck="false"></label>
       <label class="wa-field"><span>Voice note model (optional, default whisper-1): lets the AI understand voice notes</span><input id="aiSttModel" placeholder="whisper-1" value="${esc((cfg && cfg.sttModel) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Voice reply model (optional): lets the AI answer with a voice note</span><input id="aiTtsModel" placeholder="tts-1" value="${esc((cfg && cfg.ttsModel) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Voice (optional, default alloy)</span><input id="aiTtsVoice" placeholder="alloy" value="${esc((cfg && cfg.ttsVoice) || '')}" autocomplete="off" spellcheck="false"></label>
       <p class="wa-note">Pictures people send are read with the main model above, so pick one that can see images (for example gpt-4o-mini or gpt-4o). Voice notes and drawing use your provider's speech and image endpoints, so they only work if your provider offers them.</p>
       <div class="wa-ai-act"><button class="wa-btn" id="aiSave">Save provider</button>${cfg && cfg.configured ? '<button class="wa-btn ghost" id="aiRemove">Remove key</button>' : ''}</div>
       <p class="wa-note">Works with OpenAI, Groq, Together, OpenRouter, Fireworks, vLLM, LM Studio and anything else that speaks <code>/chat/completions</code>. https is required; http is allowed only for a local model on 127.0.0.1.</p>
@@ -72,6 +74,8 @@
         apiKey: (box.querySelector('#aiKey') || {}).value || '',
         imageModel: (box.querySelector('#aiImgModel') || {}).value || '',
         sttModel: (box.querySelector('#aiSttModel') || {}).value || '',
+        ttsModel: (box.querySelector('#aiTtsModel') || {}).value || '',
+        ttsVoice: (box.querySelector('#aiTtsVoice') || {}).value || '',
       };
       const btn = box.querySelector('#aiSave');
       if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
@@ -139,6 +143,11 @@
             <span>Let the AI answer new customer messages by itself</span>
             <label class="wa-switch"><input type="checkbox" id="aiAutoOn" ${ar && ar.enabled ? 'checked' : ''}><i></i></label>
           </div>
+          <label class="wa-field"><span>Voice notes back${cfg && cfg.ttsModel ? '' : ' (add a voice reply model in the provider settings first)'}</span>
+            <select id="aiVoiceReply">
+              ${[['mirror', 'Answer a voice note with a voice note'], ['always', 'Always answer with a voice note'], ['off', 'Never, text only']].map(([v, l]) => `<option value="${v}" ${((ar && ar.voiceReply) || 'mirror') === v ? 'selected' : ''}>${l}</option>`).join('')}
+            </select>
+          </label>
           <h4 style="margin-top:12px">Personality</h4>
           <div id="aiPersonas" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px">
             ${personaList.map((p) => `<button type="button" class="wa-btn ${((ar && ar.persona) || 'ladybug') === p.id ? '' : 'ghost'}" data-p="${esc(p.id)}" style="text-align:left;white-space:normal;line-height:1.25">
@@ -197,7 +206,7 @@
         const ins = box.querySelector('#aiAutoInstr');
         const ask = box.querySelector('#aiAskWho');
         const roles = box.querySelector('#aiRoles');
-        const body = { aiReply: Object.assign({}, ar || {}, { enabled: !!(on && on.checked), instructions: ins ? ins.value : '', askWho: ask ? ask.checked : true, persona: (ar && ar.persona) || 'ladybug', personaName: (box.querySelector('#aiPersonaName') || {}).value || '', fields: Array.from(box.querySelectorAll('#aiFields [data-f]')).filter((x) => x.checked).map((x) => x.dataset.f), roles: roles ? roles.value : '' }, extra || {}) };
+        const body = { aiReply: Object.assign({}, ar || {}, { enabled: !!(on && on.checked), instructions: ins ? ins.value : '', askWho: ask ? ask.checked : true, persona: (ar && ar.persona) || 'ladybug', voiceReply: (box.querySelector('#aiVoiceReply') || {}).value || 'mirror', personaName: (box.querySelector('#aiPersonaName') || {}).value || '', fields: Array.from(box.querySelectorAll('#aiFields [data-f]')).filter((x) => x.checked).map((x) => x.dataset.f), roles: roles ? roles.value : '' }, extra || {}) };
         const r = await C.api(C.base + '/automation', { method: 'POST', body });
         ar = (r.saved && r.saved.aiReply) || null;
         return r;

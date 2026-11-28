@@ -19,7 +19,8 @@ const bots = require('../lib/bots');
   const ok = (n, c, x) => { if (c) { pass++; console.log('  \u2713 ' + n); } else { fail++; console.log('  \u2717 ' + n + (x ? ' -> ' + x : '')); } };
 
   const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
-  const seen = { chat: [], images: [], audio: 0, audioModel: '' };
+  const seen = { chat: [], images: [], audio: 0, audioModel: '', speech: [], active: 0, maxActive: 0 };
+  let speechAs = 'ogg';
   let reply = 'Nice picture!';
   let rejectVision = false;
   let imageAs = 'b64';
@@ -49,6 +50,19 @@ const bots = require('../lib/bots');
         if (imageAs === 'url') return res.end(JSON.stringify({ data: [{ url: `http://127.0.0.1:${port}/files/pic.png` }] }));
         if (imageAs === 'fail') { res.statusCode = 500; return res.end(JSON.stringify({ error: { message: 'boom' } })); }
         return res.end(JSON.stringify({ data: [{ b64_json: PNG.toString('base64') }] }));
+      }
+      if (req.url === '/v1/audio/speech') {
+        const body = JSON.parse(buf.toString('utf8'));
+        seen.speech.push(body);
+        seen.active++; seen.maxActive = Math.max(seen.maxActive, seen.active);
+        return setTimeout(() => {
+          seen.active--;
+          if (speechAs === 'fail') { res.statusCode = 500; res.setHeader('Content-Type', 'application/json'); return res.end('{"error":{"message":"tts down"}}'); }
+          res.setHeader('Content-Type', 'audio/ogg');
+          if (speechAs === 'mp3') return res.end(Buffer.concat([Buffer.from('ID3'), Buffer.alloc(40, 1)]));
+          if (speechAs === 'junk') return res.end(Buffer.from('<html>nope</html>'));
+          res.end(Buffer.concat([Buffer.from('OggS'), Buffer.alloc(60, 7)]));
+        }, 40);
       }
       if (req.url === '/files/pic.png') { res.setHeader('Content-Type', 'image/png'); return res.end(PNG); }
       res.statusCode = 404; res.end('{}');
@@ -143,6 +157,55 @@ const bots = require('../lib/bots');
   let got = 0;
   for (let i = 0; i < 22; i++) { const x = await ask({ history: [{ fromMe: false, text: 'draw a star' }] }); if (x.image) got++; }
   ok('picture generation is capped per bot per hour', got <= 19 && got >= 1 && seen.images.length - have === got, `got ${got}`);
+
+  console.log('\nvoice replies');
+  ok('speakable strips links, emoji and markdown', ai.speakable('*Hi* \u{1F41E} see https://x.co/a now_ok') === 'Hi see now ok', ai.speakable('*Hi* \u{1F41E} see https://x.co/a now_ok'));
+  let sp = null; threw = false;
+  try { await ai.speak('m2', 'hello there'); } catch (e) { threw = e.status === 409; }
+  ok('speaking without a voice model answers 409', threw);
+  await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: '', ttsModel: 'tts-1', ttsVoice: 'nova' });
+  ok('voice settings are saved and the key is kept', ai.settings('m1').ttsModel === 'tts-1' && ai.settings('m1').ttsVoice === 'nova');
+  sp = await ai.speak('m1', 'Hello there, see you at five.');
+  ok('an ogg file comes back as a voice note', sp.ptt === true && /ogg/.test(sp.mime) && Buffer.from(sp.data, 'base64').slice(0, 4).toString() === 'OggS');
+  ok('the provider got the model, voice and opus format', seen.speech[0].model === 'tts-1' && seen.speech[0].voice === 'nova' && seen.speech[0].response_format === 'opus');
+  speechAs = 'mp3'; sp = await ai.speak('m1', 'Hello there');
+  ok('an mp3 answer goes out as a plain audio file', sp.ptt === false && sp.mime === 'audio/mpeg');
+  speechAs = 'junk'; threw = false;
+  try { await ai.speak('m1', 'Hello there'); } catch (e) { threw = /cannot play/.test(e.message); }
+  ok('audio WhatsApp cannot play is refused', threw);
+  speechAs = 'ogg';
+
+  console.log('\nvoice replies through the platform');
+  book.setAuto('bv', { aiReply: { enabled: true, askWho: false } });
+  ok('voice replies default to mirror', book.autoFor('bv').aiReply.voiceReply === 'mirror');
+  ok('junk voiceReply values fall back to mirror', book.cleanAiReply({ voiceReply: 'loud' }).voiceReply === 'mirror' && book.cleanAiReply({ voiceReply: 'off' }).voiceReply === 'off');
+  const askV = (m) => new Promise((resolve) => {
+    bots._answerAiRequest({ botId: 'bv' }, { userId: 'm1' }, { connected: true, send: (x) => resolve(x) }, Object.assign({ id: 'v', jid: '263772222222@s.whatsapp.net' }, m));
+  });
+  reply = 'Sure, the price list is on its way.';
+  let v = await askV({ history: [{ fromMe: false, text: '[voice received]' }], kind: 'voice' });
+  ok('a voice note is answered with a voice note (text kept as the fallback)', v.audio && v.audio.ptt === true && v.text === reply);
+  v = await askV({ history: [{ fromMe: false, text: 'how much?' }], kind: undefined });
+  ok('typed message in mirror mode gets text only', !v.audio && v.text === reply);
+  book.setAuto('bv', { aiReply: { enabled: true, askWho: false, voiceReply: 'always' } });
+  v = await askV({ history: [{ fromMe: false, text: 'how much?' }] });
+  ok('always mode speaks every reply', !!v.audio);
+  book.setAuto('bv', { aiReply: { enabled: true, askWho: false, voiceReply: 'off' } });
+  v = await askV({ history: [{ fromMe: false, text: '[voice received]' }], kind: 'voice' });
+  ok('off mode never speaks', !v.audio && !!v.text);
+  book.setAuto('bv', { aiReply: { enabled: true, askWho: false, voiceReply: 'always' } });
+  speechAs = 'fail';
+  v = await askV({ history: [{ fromMe: false, text: 'how much?' }] });
+  ok('a failing voice provider falls back to text', !v.audio && v.text === reply);
+  speechAs = 'ogg';
+  reply = 'x'.repeat(590) + ' end';
+  v = await askV({ history: [{ fromMe: false, text: 'long one' }] });
+  ok('very long replies stay text', !v.audio);
+  reply = 'Short answer.';
+  seen.maxActive = 0;
+  const batch = await Promise.all([1, 2, 3, 4].map((i) => askV({ history: [{ fromMe: false, text: 'q' + i }] })));
+  ok('four simultaneous voice replies all come out', batch.every((x) => !!x.audio));
+  ok('but the voice provider only ever handles ONE at a time', seen.maxActive === 1, 'max concurrent ' + seen.maxActive);
 
   srv.close();
   console.log(`\n${pass} passed, ${fail} failed`);

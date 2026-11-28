@@ -71,6 +71,7 @@ messages by itself instead of only suggesting replies.
 - Order: flows, then keyword rules, then **AI**, then the built-in brain, then the away message.
   If the AI errors or times out, the brain / away message answers instead, so nobody is left in silence.
 - It replies to **everything** in a direct chat: questions, small talk, complaints, emojis, and voice notes, photos, files or stickers (it says it can't hear or see them and asks for text). Angry customers get a calm apology and a promise the owner will follow up; it never promises refunds or outcomes. Replies that arrive while it is writing are answered next, so no message is skipped.
+- **Human voice, few emoji:** every personality is told to text like a real person: everyday words and contractions, replies that match the length and energy of the message, no stock openers ("Certainly!", "How can I assist you today?"), no bullet lists unless asked, no over-apologising. Emoji are rare: at most one per message, usually none, Professional uses none. It still says it is an AI if someone sincerely asks.
 - **Personalities:** pick who Ladybug is in the AI panel (Personality), optionally rename her. Nine are built in: **Ladybug** (default),
   **Girlfriend**, **Boyfriend**, **Bestie**, **Sales assistant**, **Support agent**, **Study tutor**, **Life coach**, **Comedian** and
   **Professional** (formal, no emoji). Definitions live in `lib/wa-personas.js`. The persona changes the voice only; the core rules

@@ -40,9 +40,25 @@ const bots = require('../lib/bots');
       }
       if (req.url === '/v1/audio/transcriptions') {
         seen.audio++;
+        if (/application\/json/.test(String(req.headers['content-type'] || ''))) {
+          // OpenRouter style: { model, input_audio: { data, format } }
+          const body = JSON.parse(buf.toString('utf8'));
+          seen.audioModel = body.model;
+          seen.audioFormat = body.input_audio && body.input_audio.format;
+          seen.audioBytes = body.input_audio && Buffer.from(body.input_audio.data, 'base64').length;
+          return res.end(JSON.stringify({ text: 'Please send me the price list' }));
+        }
         const m = /name="model"\r\n\r\n([^\r]+)/.exec(buf.toString('latin1'));
         seen.audioModel = m ? m[1] : '';
         return res.end(JSON.stringify({ text: 'Please send me the price list' }));
+      }
+      if (req.url === '/v1/images') {
+        // OpenRouter style: { model, prompt, response_format, aspect_ratio }
+        const body = JSON.parse(buf.toString('utf8'));
+        seen.images.push(body);
+        if (imageAs === 'url') return res.end(JSON.stringify({ created: 1, data: [{ media_type: 'image/png', url: `http://127.0.0.1:${port}/files/pic.png` }] }));
+        if (imageAs === 'fail') { res.statusCode = 402; return res.end(JSON.stringify({ error: { code: 402, message: 'Insufficient credits' } })); }
+        return res.end(JSON.stringify({ created: 1, data: [{ media_type: 'image/png', b64_json: PNG.toString('base64') }] }));
       }
       if (req.url === '/v1/images/generations') {
         const body = JSON.parse(buf.toString('utf8'));
@@ -77,7 +93,9 @@ const bots = require('../lib/bots');
 
   console.log('\nsettings');
   let st = await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: 'sk-test-12345678' });
-  ok('image and voice models default to empty', st.imageModel === '' && st.sttModel === '');
+  ok('image model defaults to empty', st.imageModel === '');
+  ok('voice notes default to the provider transcription model', st.sttModel === 'whisper-1' && st.sttDefault === 'whisper-1', st.sttModel);
+  ok('the provider is reported and vision is detected', st.provider === 'openai' && st.vision === false);
   st = await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: '', imageModel: 'img-1', sttModel: 'stt-1' });
   ok('image and voice models are saved', st.imageModel === 'img-1' && st.sttModel === 'stt-1');
   st = await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: '' });
@@ -206,6 +224,47 @@ const bots = require('../lib/bots');
   const batch = await Promise.all([1, 2, 3, 4].map((i) => askV({ history: [{ fromMe: false, text: 'q' + i }] })));
   ok('four simultaneous voice replies all come out', batch.every((x) => !!x.audio));
   ok('but the voice provider only ever handles ONE at a time', seen.maxActive === 1, 'max concurrent ' + seen.maxActive);
+
+  console.log('\nopenrouter');
+  // OpenRouter namespaces model ids and uses its own paths/bodies. The stub stands in for
+  // openrouter.ai so nothing leaves the machine.
+  const realFetch = global.fetch;
+  global.fetch = (url, opts) => {
+    const u = String(url);
+    const OR = 'https://openrouter.ai/api/v1';
+    if (u.startsWith(OR)) return realFetch(base + u.slice(OR.length), opts);
+    return realFetch(url, opts);
+  };
+  ok('openrouter is recognised from the base URL', ai.providerOf({ baseUrl: 'https://openrouter.ai/api/v1' }) === 'openrouter' && ai.providerOf({ baseUrl: 'https://api.openai.com/v1' }) === 'openai');
+  ok('openrouter gets a namespaced transcription model by default', ai.sttModelFor({ baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o' }) === 'openai/whisper-large-v3');
+  ok('vision models are recognised by name', ai.seesPictures('openai/gpt-4o') && ai.seesPictures('google/gemini-2.5-flash') && !ai.seesPictures('meta-llama/llama-3.1-8b-instruct'));
+  ok('audio containers map to the names providers expect', ai.audioFormat('audio/ogg; codecs=opus') === 'ogg' && ai.audioFormat('audio/mpeg') === 'mp3' && ai.audioFormat('audio/mp4') === 'm4a');
+  // Config written straight into the store: the stub host is not openrouter.ai, so save() would reject it.
+  require('../lib/store').data.ai = require('../lib/store').data.ai || {};
+  require('../lib/store').data.ai.or = { baseUrl: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o', apiKey: 'sk-or-v1-test1234', imageModel: 'bytedance-seed/seedream-4.5', sttModel: '', ttsModel: 'mistralai/voxtral-mini-tts-2603', ttsVoice: '', updatedAt: Date.now() };
+  st = ai.settings('or');
+  ok('the console is told it can see pictures', st.vision === true && st.provider === 'openrouter');
+  ok('openrouter defaults are offered to the console', st.sttModel === 'openai/whisper-large-v3' && st.imageDefault === 'bytedance-seed/seedream-4.5' && st.voiceDefault === 'en_paul_neutral');
+  seen.audioFormat = '';
+  out = await ai.autoReply('or', [{ fromMe: false, text: '[voice received]' }], '', { media: { kind: 'voice', mime: 'audio/ogg; codecs=opus', data: Buffer.from('fake-ogg').toString('base64') } });
+  ok('the voice note is sent as inline base64 JSON with the bare format', seen.audioModel === 'openai/whisper-large-v3' && seen.audioFormat === 'ogg' && seen.audioBytes === 8, `${seen.audioModel} / ${seen.audioFormat}`);
+  ok('the transcription still reaches the model', /Please send me the price list/.test(lastUser()) && out.heard === true);
+  reply = 'Here you go! [[IMAGE: a red ladybug]]';
+  const beforeOr = seen.images.length;
+  out = await ai.autoReply('or', [{ fromMe: false, text: 'draw a ladybug' }], '', {});
+  const orAsk = seen.images[beforeOr];
+  ok('drawing uses POST /images with response_format', !!orAsk && orAsk.response_format === 'url' && orAsk.model === 'bytedance-seed/seedream-4.5' && orAsk.aspect_ratio === '1:1');
+  ok('the openrouter picture comes back', out.image && out.image.mime === 'image/png' && Buffer.from(out.image.data, 'base64').equals(PNG));
+  imageAs = 'fail';
+  out = await ai.autoReply('or', [{ fromMe: false, text: 'draw a ladybug' }], '', {});
+  ok('an out-of-credit provider is explained, not swallowed', !out.image && /out of credit/i.test(String(out.imageError)), String(out.imageError));
+  imageAs = 'b64';
+  speechAs = 'mp3';
+  sp = await ai.speak('or', 'Hello there');
+  ok('openrouter speech asks for mp3 and a real voice', seen.speech[seen.speech.length - 1].response_format === 'mp3' && seen.speech[seen.speech.length - 1].voice === 'en_paul_neutral');
+  ok('the mp3 goes out as a plain audio file', sp.ptt === false && sp.mime === 'audio/mpeg');
+  speechAs = 'ogg';
+  global.fetch = realFetch;
 
   srv.close();
   console.log(`\n${pass} passed, ${fail} failed`);

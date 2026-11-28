@@ -44,7 +44,7 @@
       return `<section class="wa-ai-sec">
         <div class="wa-ai-provider">
           <div><b>${esc(cfg.model)}</b><small>${esc(cfg.baseUrl)} &middot; key ${esc(cfg.keyMask)}</small>
-            <small>Sees pictures: needs a vision model &middot; Voice notes: ${esc(cfg.sttModel || 'whisper-1')} &middot; Draws pictures: ${cfg.imageModel ? esc(cfg.imageModel) : 'off'} &middot; Speaks: ${cfg.ttsModel ? esc(cfg.ttsModel) : 'off'}</small></div>
+            <small>Sees pictures: ${cfg.vision ? 'yes' : 'no (pick a vision model)'} &middot; Voice notes: ${esc(cfg.sttModel || 'off')} &middot; Draws pictures: ${cfg.imageModel ? esc(cfg.imageModel) : 'off'} &middot; Speaks: ${cfg.ttsModel ? esc(cfg.ttsModel) : 'off'}</small></div>
           <button class="wa-btn ghost sm" id="aiEdit">Change</button>
         </div>
         <p class="wa-note">Requests go straight from this server to your provider. Message text is only sent when you press a button below.</p>
@@ -53,14 +53,14 @@
     return `<section class="wa-ai-sec">
       <h4>Connect a provider</h4>
       <p class="wa-note">Ladybug does not ship an AI key. Paste your own OpenAI-compatible provider and the console will use it for this account only.</p>
-      <label class="wa-field"><span>Base URL</span><input id="aiUrl" placeholder="https://api.openai.com/v1" value="${esc((cfg && cfg.baseUrl) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Model</span><input id="aiModel" placeholder="gpt-4o-mini" value="${esc((cfg && cfg.model) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>API key</span><input id="aiKey" type="password" placeholder="sk-..." autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Image model (optional): lets the AI draw pictures when someone asks</span><input id="aiImgModel" placeholder="gpt-image-1" value="${esc((cfg && cfg.imageModel) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Voice note model (optional, default whisper-1): lets the AI understand voice notes</span><input id="aiSttModel" placeholder="whisper-1" value="${esc((cfg && cfg.sttModel) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Voice reply model (optional): lets the AI answer with a voice note</span><input id="aiTtsModel" placeholder="tts-1" value="${esc((cfg && cfg.ttsModel) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Voice (optional, default alloy)</span><input id="aiTtsVoice" placeholder="alloy" value="${esc((cfg && cfg.ttsVoice) || '')}" autocomplete="off" spellcheck="false"></label>
-      <p class="wa-note">Pictures people send are read with the main model above, so pick one that can see images (for example gpt-4o-mini or gpt-4o). Voice notes and drawing use your provider's speech and image endpoints, so they only work if your provider offers them.</p>
+      <label class="wa-field"><span>Base URL</span><input id="aiUrl" placeholder="https://openrouter.ai/api/v1" value="${esc((cfg && cfg.baseUrl) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Model</span><input id="aiModel" placeholder="openai/gpt-4o-mini" value="${esc((cfg && cfg.model) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>API key</span><input id="aiKey" type="password" placeholder="sk-or-v1-..." autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Image model (optional): lets the AI draw pictures when someone asks</span><input id="aiImgModel" placeholder="bytedance-seed/seedream-4.5" value="${esc((cfg && cfg.imageModel) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Voice note model (optional, default ${esc((cfg && cfg.sttDefault) || 'whisper-1')}): lets the AI understand voice notes</span><input id="aiSttModel" placeholder="${esc((cfg && cfg.sttDefault) || 'whisper-1')}" value="${esc((cfg && cfg.sttModel) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Voice reply model (optional${cfg && cfg.ttsDefault ? ', e.g. ' + esc(cfg.ttsDefault) : ''}): lets the AI answer with a voice note</span><input id="aiTtsModel" placeholder="${esc((cfg && cfg.ttsDefault) || 'tts-1')}" value="${esc((cfg && cfg.ttsModel) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Voice (optional, default ${esc((cfg && cfg.voiceDefault) || 'alloy')})</span><input id="aiTtsVoice" placeholder="${esc((cfg && cfg.voiceDefault) || 'alloy')}" value="${esc((cfg && cfg.ttsVoice) || '')}" autocomplete="off" spellcheck="false"></label>
+      <p class="wa-note">Pictures people send are read with the main model above, so pick one that can see images (for example <code>openai/gpt-4o</code> or <code>openai/gpt-4o-mini</code>). Voice notes and drawing use your provider's speech and image endpoints, so they only work if your provider offers them. On OpenRouter, leave the voice note model blank and it uses <code>openai/whisper-large-v3</code>.</p>
       <div class="wa-ai-act"><button class="wa-btn" id="aiSave">Save provider</button>${cfg && cfg.configured ? '<button class="wa-btn ghost" id="aiRemove">Remove key</button>' : ''}</div>
       <p class="wa-note">Works with OpenAI, Groq, Together, OpenRouter, Fireworks, vLLM, LM Studio and anything else that speaks <code>/chat/completions</code>. https is required; http is allowed only for a local model on 127.0.0.1.</p>
     </section>`;

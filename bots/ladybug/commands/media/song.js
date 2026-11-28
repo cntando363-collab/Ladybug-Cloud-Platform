@@ -7,6 +7,7 @@ const fs = require('fs');
 const path = require('path');
 const axios = require('axios');
 const APIs = require('../../utils/api');
+const YTStream = require('../../utils/ytstream');
 const { toAudio } = require('../../utils/converter');
 const config = require('../../config');
 
@@ -306,6 +307,7 @@ module.exports = {
         { name: 'Hector', method: () => hectorSongDownload(video.url) },
         { name: 'Knight API', method: () => knightSongDownload(video.url) },
         { name: 'Prince API', method: () => princeSongDownload(video.url) },
+        ...(YTStream.enabled() ? [{ name: 'YTStream', method: () => YTStream.audio(video.url) }] : []),
         { name: 'Prexzy', method: () => prexzySongDownload(video.url) },
         { name: 'EliteProTech', method: () => APIs.getEliteProTechDownloadByUrl(video.url) },
         { name: 'Yupra', method: () => APIs.getYupraDownloadByUrl(video.url) },
@@ -323,7 +325,7 @@ module.exports = {
             continue;
           }
 
-          if (isIpLockedCdn(audioUrl)) {
+          if (isIpLockedCdn(audioUrl) && !audioData.allowLockedCdn) {
             console.log(`${apiMethod.name} gave IP-locked CDN URL, trying next API...`);
             continue;
           }

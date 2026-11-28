@@ -10,6 +10,7 @@ const yts = require('yt-search');
 const axios = require('axios');
 const ffmpegPath = require('../../utils/ffmpeg').getFfmpegPath() || 'ffmpeg';
 const APIs = require('../../utils/api');
+const YTStream = require('../../utils/ytstream');
 const config = require('../../config');
 const { ytdlpVideo, hasCookies } = require('../../utils/ytdlp');
 
@@ -162,6 +163,7 @@ async function resolveVideo({ url, query }) {
   const steps = [
     ['Ladybug', () => ladybugVideoDownload({ url: videoUrl })],
     ['Prince', () => princeVideoDownload(videoUrl)],
+    ...(YTStream.enabled() ? [['YTStream', () => YTStream.video(videoUrl)]] : []),
     localYtdlp,
     ['Hector', () => hectorVideoDownload(videoUrl)],
   ];

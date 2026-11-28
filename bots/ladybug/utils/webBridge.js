@@ -443,13 +443,14 @@ function statusAudience(only) {
    sets it, so a setting made through a bot command (e.g. .savestatus on) is never overridden by a default. ---- */
 const flowEngine = require('./flow-engine');
 const brain = require('./ladybug-brain');
-const auto = { online: null, viewStatus: null, saveStatus: null, readReceipts: null, rejectCalls: null, away: null, rules: null, flows: null, brain: null, paused: null, pauseHours: null };
+const auto = { online: null, viewStatus: null, saveStatus: null, readReceipts: null, rejectCalls: null, away: null, rules: null, flows: null, aiReply: null, brain: null, paused: null, pauseHours: null };
 function readAuto(o) {
   for (const k of ['online', 'viewStatus', 'saveStatus', 'readReceipts', 'rejectCalls']) if (o && typeof o[k] === 'boolean') auto[k] = o[k];
   if (o && o.away && typeof o.away === 'object') auto.away = o.away;
   if (o && Array.isArray(o.rules)) auto.rules = o.rules;
   if (o && Array.isArray(o.flows)) auto.flows = flowEngine.normalize(o.flows);
   if (o && o.brain && typeof o.brain === 'object') auto.brain = o.brain;
+  if (o && 'aiReply' in o) auto.aiReply = (o.aiReply && typeof o.aiReply === 'object') ? o.aiReply : null;
   // Paused chats: { jid: untilTs } (0 = no expiry). Only the bot needs jid + expiry.
   if (o && o.paused && typeof o.paused === 'object' && !Array.isArray(o.paused)) auto.paused = o.paused;
   if (o && Number.isFinite(Number(o.pauseHours))) auto.pauseHours = Math.max(0, Math.round(Number(o.pauseHours)));
@@ -515,6 +516,8 @@ function isOwnEcho(jid, text) {
   list.splice(i, 1); // one echo per sent message
   return true;
 }
+
+const BOT_VOICE_MARK = '[bot-voice-note]'; // stands in for the (empty) text of a voice note the bot sent
 
 function noteEcho(jid, text) {
   const list = botEcho.get(jid) || [];
@@ -754,6 +757,12 @@ function maybeMedia(m, r, jid) {
   return true;
 }
 
+/** A bot command such as ".menu" or ".song faded". A lone "." or an ellipsis ("...", ".. ok") and
+    a leading decimal (".5 kg") are ordinary text, so they are not matched. */
+function isDotCommand(text) {
+  return /^\s*\.[^\s.\d]/u.test(String(text || ''));
+}
+
 function maybeAutoReply(m, r) {
   if (!sock || !r || !m.key || m.key.fromMe) return;
   const jid = r.jid;
@@ -765,6 +774,10 @@ function maybeAutoReply(m, r) {
   const group = isGroup(jid);
   const body = String(entry.text || '').trim();
   if (!body) {
+    // With AI auto-respond on, even a voice note, photo or sticker gets an answer.
+    if (!group && entry.type !== 'reaction' && auto.aiReply && auto.aiReply.enabled === true) {
+      try { if (maybeAi(m, r, '[' + (entry.type || 'media') + ' received]', jid)) return; } catch (e) { /* fall through */ }
+    }
     // A voice note or a photo with no caption is still a customer waiting for an answer.
     if (!group) { try { maybeMedia(m, r, jid); } catch (e) { /* never break the loop */ } }
     return;
@@ -789,7 +802,18 @@ function maybeAutoReply(m, r) {
     }
   }
 
-  // Nothing explicit matched: let the built-in brain answer from the business profile.
+  // Nothing explicit matched. With AI auto-respond on, the AI model answers; the brain and the
+  // away message are the safety net when it declines, fails or is rate limited.
+  // ".command" messages belong to the bot's command handler. With AI auto-respond on, the AI (and the
+  // brain / away message that back it up) stays quiet so a command never gets a chatty second answer.
+  if (!group && isDotCommand(body) && auto.aiReply && auto.aiReply.enabled === true) return;
+  if (!group && maybeAi(m, r, body, jid)) return;
+
+  brainThenAway(m, r, body, jid, group);
+}
+
+/** The built-in brain answers from the business profile, then the away message as a last resort. */
+function brainThenAway(m, r, body, jid, group) {
   if (!group && maybeBrain(m, r, body, jid)) return;
 
   if (auto.away && auto.away.enabled && !group && auto.away.text) {
@@ -797,6 +821,139 @@ function maybeAutoReply(m, r) {
     const last = awaySent.get(jid) || 0;
     if (Date.now() - last >= cd) { awaySent.set(jid, Date.now()); pushAuto(jid, auto.away.text); }
   }
+}
+
+/* ---- AI auto-respond.
+   The owner turns it on in the AI assistant panel. The bot never holds the provider key: it
+   sends the last few messages of the chat to the platform over IPC and gets back one reply (or
+   a hand-off, an error). On anything but a reply the normal brain / away path runs instead, so
+   a customer is never left in silence because the AI was slow. Direct chats only; a chat the
+   owner has paused is skipped before this is reached. ---- */
+const aiHits = new Map();       // jid -> [ts, ...]
+const aiPending = new Map();    // request id -> { resolve, timer }
+const aiInflight = new Set();   // jid with a request out, so a burst of messages gets one answer
+const AI_REQUEST_TIMEOUT = 50_000;
+
+const AI_MAX_PER_CHAT_HOUR = 60; // a safety valve against loops (two bots chatting), not a throttle on people
+const aiQueued = new Map();     // jid -> latest { m, r, body } that arrived while a reply was being written
+
+function aiAllowed(jid) {
+  const cfg = auto.aiReply;
+  if (!cfg || cfg.enabled !== true) return false;
+  if (aiInflight.has(jid)) return false;
+  const now = Date.now();
+  const hits = (aiHits.get(jid) || []).filter((t) => now - t < 3600_000);
+  aiHits.set(jid, hits);
+  return hits.length < AI_MAX_PER_CHAT_HOUR;
+}
+
+/** Download the picture or voice note of an incoming message so the platform can show it to the AI.
+    Returns null for anything else, for files that are too big, and on any failure: the AI then
+    answers from the text alone, exactly as before. */
+const AI_IMAGE_MAX = 5 * 1024 * 1024;
+const AI_AUDIO_MAX = 8 * 1024 * 1024;
+async function aiMedia(m, r) {
+  try {
+    const entry = (r && (r.entry || r)) || {};
+    const kind = entry.type;
+    if (kind !== 'image' && kind !== 'voice' && kind !== 'audio') return null;
+    const node = m && m.message && (m.message.imageMessage || m.message.audioMessage
+      || (m.message.ephemeralMessage && m.message.ephemeralMessage.message && (m.message.ephemeralMessage.message.imageMessage || m.message.ephemeralMessage.message.audioMessage))
+      || (m.message.viewOnceMessage && m.message.viewOnceMessage.message && (m.message.viewOnceMessage.message.imageMessage || m.message.viewOnceMessage.message.audioMessage)));
+    const mime = String((node && node.mimetype) || (kind === 'image' ? 'image/jpeg' : 'audio/ogg')).split(';')[0].trim();
+    const limit = kind === 'image' ? AI_IMAGE_MAX : AI_AUDIO_MAX;
+    if (node && Number(node.fileLength) > limit) return null;
+    const { downloadMediaMessage } = baileys();
+    const buf = await downloadMediaMessage(m, 'buffer', {}, { logger: quietLog, reuploadRequest: sock.updateMediaMessage });
+    if (!buf || !buf.length || buf.length > limit) return null;
+    return { kind, mime, data: buf.toString('base64') };
+  } catch (e) { return null; }
+}
+
+function aiAsk(history, jid, media, kind) {
+  return new Promise((resolve) => {
+    if (typeof process.send !== 'function') return resolve({ error: 'no platform channel' });
+    const id = Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const timer = setTimeout(() => { aiPending.delete(id); resolve({ error: 'timeout' }); }, AI_REQUEST_TIMEOUT);
+    if (timer.unref) timer.unref();
+    aiPending.set(id, { resolve, timer });
+    try { process.send({ type: 'ai-request', id, history, jid, media: media || undefined, kind: kind || undefined }); }
+    catch (e) { clearTimeout(timer); aiPending.delete(id); resolve({ error: 'send failed' }); }
+  });
+}
+
+function maybeAi(m, r, body, jid) {
+  if (!body || !auto.aiReply || auto.aiReply.enabled !== true) return false;
+  if (isDotCommand(body)) return true; // a bot command: owned by the command handler, the AI says nothing
+  // When the AI is on it owns this message even if it is momentarily rate limited: say nothing
+  // extra rather than double-reply, except by falling through to the brain when the limit hits.
+  if (aiInflight.has(jid)) { aiQueued.set(jid, { m, r, body }); return true; } // answer the newest message next
+  if (!aiAllowed(jid)) return false;
+  const list = (msgs.get(jid) || []).slice(-14).map((x) => ({ fromMe: !!x.fromMe, text: String(x.text || '').slice(0, 1200) })).filter((x) => x.text && (x.fromMe || !isDotCommand(x.text)));
+  const noText = !String(((r && (r.entry || r)) || {}).text || '').trim(); // a picture or voice note with no caption
+  if (!list.length || list[list.length - 1].fromMe || noText) list.push({ fromMe: false, text: body });
+  aiInflight.add(jid);
+  const hits = aiHits.get(jid) || [];
+  hits.push(Date.now());
+  aiHits.set(jid, hits);
+  const again = () => {
+    const q = aiQueued.get(jid);
+    if (!q) return;
+    aiQueued.delete(jid);
+    try { if (!pausedNow(jid)) maybeAi(q.m, q.r, q.body, jid); } catch (e) { /* never break the loop */ }
+  };
+  aiMedia(m, r).then((media) => aiAsk(list, jid, media, ((r && (r.entry || r)) || {}).type)).then((res) => {
+    aiInflight.delete(jid);
+    setTimeout(again, 1200).unref();
+    // The owner may have stepped in while the model was thinking.
+    if (pausedNow(jid)) return;
+    if (res && res.image && res.image.data) {
+      // The AI drew a picture: send it with its caption, after a short pause.
+      let buf = null;
+      try { buf = Buffer.from(String(res.image.data), 'base64'); } catch (e) { buf = null; }
+      if (buf && buf.length && buf.length <= 8 * 1024 * 1024) {
+        const caption = String(res.text || 'Here you go').slice(0, 900);
+        try { Promise.resolve(sock.sendPresenceUpdate('composing', jid)).catch(() => {}); } catch (e) { /* ignore */ }
+        const t = setTimeout(() => {
+          noteEcho(jid, caption);
+          try { Promise.resolve(sock.sendMessage(jid, { image: buf, caption })).catch(() => {}); } catch (e) { /* socket closing */ }
+          try { Promise.resolve(sock.sendPresenceUpdate('paused', jid)).catch(() => {}); } catch (e) { /* ignore */ }
+        }, 1200);
+        if (t.unref) t.unref();
+        return;
+      }
+    }
+    if (res && res.audio && res.audio.data) {
+      // The AI answers out loud: record-style presence, then a voice note (or plain audio file).
+      let buf = null;
+      try { buf = Buffer.from(String(res.audio.data), 'base64'); } catch (e) { buf = null; }
+      if (buf && buf.length && buf.length <= 4 * 1024 * 1024) {
+        const ptt = res.audio.ptt === true;
+        try { Promise.resolve(sock.sendPresenceUpdate('recording', jid)).catch(() => {}); } catch (e) { /* ignore */ }
+        const t = setTimeout(() => {
+          noteEcho(jid, BOT_VOICE_MARK); // so our own voice note is not mistaken for the owner stepping in
+          const sent = Promise.resolve(sock.sendMessage(jid, { audio: buf, ptt, mimetype: ptt ? 'audio/ogg; codecs=opus' : 'audio/mpeg' }));
+          sent.catch(() => { if (res.text) pushAuto(jid, res.text); }); // never leave the customer without an answer
+          try { Promise.resolve(sock.sendPresenceUpdate('paused', jid)).catch(() => {}); } catch (e) { /* ignore */ }
+        }, Math.min(4000, 1200 + Math.floor(buf.length / 4000)));
+        if (t.unref) t.unref();
+        return;
+      }
+    }
+    if (res && res.text) {
+      // A short typing pause so it reads like a person, not a gun.
+      try { Promise.resolve(sock.sendPresenceUpdate('composing', jid)).catch(() => {}); } catch (e) { /* ignore */ }
+      const t = setTimeout(() => {
+        pushAuto(jid, res.text);
+        try { Promise.resolve(sock.sendPresenceUpdate('paused', jid)).catch(() => {}); } catch (e) { /* ignore */ }
+      }, Math.min(3500, 700 + res.text.length * 12));
+      if (t.unref) t.unref();
+      return;
+    }
+    // Handed off, errored or timed out: the old safety net answers instead.
+    try { brainThenAway(m, r, body, jid, false); } catch (e) { /* never break the loop */ }
+  }).catch(() => { aiInflight.delete(jid); aiQueued.delete(jid); });
+  return true;
 }
 
 const viewQueue = [];
@@ -816,6 +973,8 @@ function queueView(id) {
   if (viewTimer.unref) viewTimer.unref();
 }
 
+const callNoteSent = new Map(); // jid -> last time we told a rejected caller to send a voice note
+
 function wire(s) {
   subscribed.clear();
   s.ev.on('connection.update', ({ connection }) => {
@@ -834,6 +993,20 @@ function wire(s) {
       if (!c || c.status !== 'offer') continue;
       try { Promise.resolve(sock.rejectCall(c.id, c.from)).catch(() => {}); } catch (e) { /* older baileys */ }
       emit('call', { from: num(c.from), id: c.id, rejected: true });
+      // The call was declined because the owner turned "reject calls" on. With AI auto-respond on, tell the
+      // caller why and how to reach the AI instead: once per 10 minutes, never for group calls.
+      try {
+        const who = c.chatId && !isGroup(c.chatId) ? c.chatId : c.from;
+        if (!c.isGroup && who && !isGroup(who) && auto.aiReply && auto.aiReply.enabled === true && !pausedNow(who)) {
+          const last = callNoteSent.get(who) || 0;
+          if (Date.now() - last > 10 * 60_000) {
+            callNoteSent.set(who, Date.now());
+            if (callNoteSent.size > 500) callNoteSent.clear();
+            const t = setTimeout(() => pushAuto(who, 'Hi, I cannot take calls here, but send me a voice note or a message and I will answer right away.'), 2500);
+            if (t.unref) t.unref();
+          }
+        }
+      } catch (e) { /* never break call handling */ }
     }
   });
   s.ev.on('presence.update', ({ id, presences: map }) => {
@@ -867,7 +1040,8 @@ function wire(s) {
         // A message from the owner's own hand (phone or console) means they are handling this
         // chat, so the bot stands down. Our own auto-replies are filtered out by isOwnEcho.
         if (type === 'notify' && m.key.fromMe && !isGroup(r.jid)) {
-          try { ownerTookOver(r.jid, r.entry && r.entry.text); } catch (e) { /* never break the loop */ }
+          const mine = r.entry && !r.entry.text && (r.entry.type === 'voice' || r.entry.type === 'audio') && isOwnEcho(r.jid, BOT_VOICE_MARK);
+          if (!mine) { try { ownerTookOver(r.jid, r.entry && r.entry.text); } catch (e) { /* never break the loop */ } }
         }
         if (type === 'notify' && !m.key.fromMe) {
           if (auto.readReceipts) { try { Promise.resolve(sock.readMessages([m.key])).catch(() => {}); } catch (e) { /* ignore */ } }
@@ -1983,7 +2157,8 @@ const handlers = {
       away: auto.away || null,
       rules: Array.isArray(auto.rules) ? auto.rules : [],
       flows: Array.isArray(auto.flows) ? auto.flows : [],
-    brain: auto.brain || null,
+      brain: auto.brain || null,
+      aiReply: auto.aiReply || null,
       saveSupported: !!(m && typeof m.setEnabled === 'function'),
       connected: conn.state === 'open',
     };
@@ -2136,6 +2311,11 @@ if (enabled) {
       try { const n = applySnapshot(JSON.parse(req.json)); if (n) { persistDirty = true; console.log(`[web-bridge] restored ${n} message(s) from the cloud backup`); } } catch (e) { /* bad backup, ignore */ }
       return;
     }
+    if (req && req.type === 'ai-response' && req.id) { // platform answering maybeAi()
+      const p = aiPending.get(req.id);
+      if (p) { aiPending.delete(req.id); clearTimeout(p.timer); p.resolve({ text: req.text || '', handoff: !!req.handoff, error: req.error || '', image: req.image || null, audio: req.audio || null }); }
+      return;
+    }
     if (!req || req.type !== 'rpc' || !req.id) return;
     try {
       const fn = handlers[req.method];
@@ -2151,4 +2331,4 @@ if (enabled) {
 
 // `_learning` is exported for the unit tests: the pairing rules are worth testing without a
 // WhatsApp socket, and nothing outside this file calls them in production.
-module.exports = { attach, enabled, _learning: { noteInbound, learnFromOwner, lastInbound, LEARN_SKIP, LEARN_TTL } };
+module.exports = { attach, enabled, _isDotCommand: isDotCommand, _learning: { noteInbound, learnFromOwner, lastInbound, LEARN_SKIP, LEARN_TTL } };

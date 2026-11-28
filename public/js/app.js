@@ -334,6 +334,20 @@ function renderNav() {
       <a href="#/login" class="nav-link">Log in</a>
       <a href="#/register" class="btn btn-primary btn-sm">Start free trial</a>`;
   }
+  markNavActive();
+}
+
+/** Underline the nav link for the page you are on. */
+function markNavActive() {
+  const el = $('#navLinks');
+  if (!el) return;
+  const path = (location.hash.replace(/^#/, '') || '/').split('?')[0] || '/';
+  el.querySelectorAll('a.nav-link').forEach((a) => {
+    const href = (a.getAttribute('href') || '').replace(/^#/, '');
+    const on = href === path || (href !== '/' && path.startsWith(href + '/'));
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
 }
 
 /* ---------------------------------------------------------------- landing */

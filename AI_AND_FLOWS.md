@@ -41,6 +41,24 @@ Enter the base URL (e.g. `https://api.openai.com/v1`), the model name (e.g.
 **masked** (`sk-…abcd`); the browser never receives it again. Leaving the key field
 blank on a later save keeps the stored key; **Remove provider** deletes it entirely.
 
+### Free options (no card, no credit)
+
+Everything the assistant does can be run without paying. The AI panel has one-click
+presets for the three common providers; **Groq · free** is first for a reason.
+
+| Ability | Free route | What to set |
+| --- | --- | --- |
+| Chat, picture reading | Groq free tier | Base URL `https://api.groq.com/openai/v1`, model `openai/gpt-oss-120b` (or a Llama 4 model for vision), free key from console.groq.com |
+| Voice notes → text | Groq `whisper-large-v3` | Leave **Voice note model** blank; the default is applied |
+| Voice replies | Groq `canopylabs/orpheus-v1-english` | Leave **Voice reply model** blank; voice `autumn` is the default |
+| Drawing pictures | Pollinations, key-free | Leave **Image model** blank |
+
+Groq's free tier is rate-limited (requests per minute and per day) rather than
+credit-limited, so a busy bot may occasionally wait; the AI falls back to text when a
+voice or picture call fails. `LADYBUG_FREE_IMAGE` can point drawing at your own
+key-free renderer instead of Pollinations. Nothing on this list needs a card, and the
+platform still ships no key of its own.
+
 ### Security
 
 - `baseUrl` must be `https://`. Plain `http://` is allowed only for `localhost`,
@@ -76,7 +94,7 @@ messages by itself instead of only suggesting replies.
   - **Understands voice notes.** A voice note (up to 8 MB) is transcribed with the **Voice note model** (set in the AI provider form) and answered like typed text. Left blank it uses `whisper-1` on OpenAI-style providers and `openai/whisper-large-v3` on OpenRouter. If transcription fails it says it could not hear it and asks for text.
   - **Draws pictures.** Set an **Image model** (for example `gpt-image-1` on OpenAI, `bytedance-seed/seedream-4.5` on OpenRouter) in the provider form. When a customer clearly asks for a picture, the AI answers with a caption and the platform generates the image and sends it as a normal WhatsApp photo. With no image model set, it tells people kindly it cannot draw. Capped at 20 pictures per bot per hour, and each picture counts as 2 AI replies on the usage meter.
   - The provider key still never reaches the bot process: the bot sends the downloaded picture or audio to the platform over IPC and receives the text and any generated image back. Provider needs `/chat/completions` with image input, `/audio/transcriptions` and image generation. **OpenRouter works with the same single key**: it is detected from the base URL (`https://openrouter.ai/api/v1`), transcription is sent as inline base64 JSON (`input_audio`), drawing goes to `POST /images` with `response_format`, and speech asks for `mp3` because OpenRouter does not offer Opus.
-  - **Talks back with voice notes.** Set a **Voice reply model** (for example `tts-1` on OpenAI, `mistralai/voxtral-mini-tts-2603` on OpenRouter) and optionally a voice (default `alloy`, or `en_paul_neutral` on OpenRouter) in the provider form, then choose **Voice notes back** in the AI panel: *answer a voice note with a voice note* (default), *always*, or *never*. The reply is written as usual, turned into speech by your provider's `/audio/speech` endpoint and sent as a WhatsApp voice note. Links, emoji and markdown are not read aloud. Replies over 500 characters stay text. If the voice provider fails, the text goes out instead, so nobody is left without an answer. Voice notes are made **one at a time per bot** (a second one waits for the first), capped at 60 an hour, and each counts as one extra AI reply on the usage meter. A provider that returns MP3 instead of Ogg/Opus is still sent, as a normal audio file rather than a voice note.
+  - **Talks back with voice notes.** Set a **Voice reply model** (for example `canopylabs/orpheus-v1-english` on Groq — free — `tts-1` on OpenAI, `mistralai/voxtral-mini-tts-2603` on OpenRouter) and optionally a voice (default `alloy`; `autumn` on Groq, `en_paul_neutral` on OpenRouter) in the provider form, then choose **Voice notes back** in the AI panel: *answer a voice note with a voice note* (default), *always*, or *never*. On Groq the voice model is filled in automatically, so voice replies work on the free tier without extra setup. The reply is written as usual, turned into speech by your provider's `/audio/speech` endpoint and sent as a WhatsApp voice note. Links, emoji and markdown are not read aloud. Replies over 500 characters stay text. If the voice provider fails, the text goes out instead, so nobody is left without an answer. Voice notes are made **one at a time per bot** (a second one waits for the first), capped at 60 an hour, and each counts as one extra AI reply on the usage meter. A provider that returns MP3 or WAV instead of Ogg/Opus is still sent, as a normal audio file rather than a voice note.
   - **Calls:** with "reject calls" on and AI auto-respond on, a declined caller gets one message (at most every 10 minutes): "I cannot take calls here, but send me a voice note or a message and I will answer right away." Group calls are ignored and a paused chat gets nothing.
   - **Phone calls are not supported.** WhatsApp gives linked-device bots no way to answer or place voice calls, so the bot still rejects calls if "reject calls" is on.
 - **Bot commands are left alone:** a direct message that starts with `.` followed by a letter (`.menu`, `.song faded`) is a command for the bot, so with AI auto-respond on the AI, the brain and the away message all stay silent. Flows and keyword rules still run first. Plain text like `...`, `. hi` or `.5 kg` is not a command. Earlier `.commands` are also left out of the conversation sent to the model.

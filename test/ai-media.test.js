@@ -76,10 +76,12 @@ const bots = require('../lib/bots');
           if (speechAs === 'fail') { res.statusCode = 500; res.setHeader('Content-Type', 'application/json'); return res.end('{"error":{"message":"tts down"}}'); }
           res.setHeader('Content-Type', 'audio/ogg');
           if (speechAs === 'mp3') return res.end(Buffer.concat([Buffer.from('ID3'), Buffer.alloc(40, 1)]));
+          if (speechAs === 'wav') return res.end(Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(44, 2)]));
           if (speechAs === 'junk') return res.end(Buffer.from('<html>nope</html>'));
           res.end(Buffer.concat([Buffer.from('OggS'), Buffer.alloc(60, 7)]));
         }, 40);
       }
+      if (req.url.startsWith('/free/')) { res.setHeader('Content-Type', 'image/png'); return res.end(PNG); }
       if (req.url === '/files/pic.png') { res.setHeader('Content-Type', 'image/png'); return res.end(PNG); }
       res.statusCode = 404; res.end('{}');
     });
@@ -87,6 +89,7 @@ const bots = require('../lib/bots');
   await new Promise((r) => srv.listen(0, '127.0.0.1', r));
   port = srv.address().port;
   const base = `http://127.0.0.1:${port}/v1`;
+  process.env.LADYBUG_FREE_IMAGE = `http://127.0.0.1:${port}/free/`;
   const hist = [{ fromMe: false, text: 'hi' }, { fromMe: true, text: 'Hey!' }, { fromMe: false, text: '[image received]' }];
   const lastUser = () => seen.chat[seen.chat.length - 1].messages[1].content;
   const lastSys = () => seen.chat[seen.chat.length - 1].messages[0].content;
@@ -148,11 +151,11 @@ const bots = require('../lib/bots');
   reply = 'Sure! [[IMAGE: a dog]]';
   const before = seen.images.length;
   out = await ai.autoReply('m2', [{ fromMe: false, text: 'draw a dog' }], '', {});
-  ok('without an image model nothing is generated and the tag never leaks', seen.images.length === before && !out.image && !/\[\[/.test(out.text));
-  ok('without an image model the AI is told it cannot draw', /cannot create pictures/.test(lastSys()));
-  let threw = false;
-  try { await ai.generateImage('m2', 'a dog'); } catch (e) { threw = e.status === 409; }
-  ok('generateImage without a model answers 409', threw);
+  ok('without an image model the free service draws and the tag never leaks', !!out.image && out.image.free === true && !/\[\[/.test(out.text));
+  ok('without an image model the AI is still allowed to draw', /CAN create pictures/i.test(lastSys()));
+  let free = null;
+  try { free = await ai.generateImage('m2', 'a dog'); } catch (e) { free = e; }
+  ok('generateImage without a model draws for free instead of failing', free && free.free === true && free.mime === 'image/png', free && free.message);
 
   console.log('\nbot -> platform');
   book.setAuto('bm', { aiReply: { enabled: true, askWho: false } });
@@ -257,12 +260,40 @@ const bots = require('../lib/bots');
   ok('the openrouter picture comes back', out.image && out.image.mime === 'image/png' && Buffer.from(out.image.data, 'base64').equals(PNG));
   imageAs = 'fail';
   out = await ai.autoReply('or', [{ fromMe: false, text: 'draw a ladybug' }], '', {});
-  ok('an out-of-credit provider is explained, not swallowed', !out.image && /out of credit/i.test(String(out.imageError)), String(out.imageError));
+  ok('an out-of-credit provider still draws, using the free service', !!out.image && out.image.free === true && out.image.model === 'pollinations/flux', String(out.imageError || (out.image && out.image.model)));
   imageAs = 'b64';
   speechAs = 'mp3';
   sp = await ai.speak('or', 'Hello there');
   ok('openrouter speech asks for mp3 and a real voice', seen.speech[seen.speech.length - 1].response_format === 'mp3' && seen.speech[seen.speech.length - 1].voice === 'en_paul_neutral');
   ok('the mp3 goes out as a plain audio file', sp.ptt === false && sp.mime === 'audio/mpeg');
+  speechAs = 'ogg';
+  global.fetch = realFetch;
+
+  console.log('\ngroq (free tier)');
+  global.fetch = (url, opts) => {
+    const u = String(url);
+    const GQ = 'https://api.groq.com/openai/v1';
+    if (u.startsWith(GQ)) return realFetch(base + u.slice(GQ.length), opts);
+    return realFetch(url, opts);
+  };
+  ok('groq is recognised from the base URL', ai.providerOf({ baseUrl: 'https://api.groq.com/openai/v1' }) === 'groq');
+  ok('groq offers free transcription and speech defaults', ai.sttModelFor({ baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b' }) === 'whisper-large-v3'
+    && ai.ttsModelFor({ baseUrl: 'https://api.groq.com/openai/v1' }) === 'canopylabs/orpheus-v1-english');
+  ok('groq vision models are recognised', ai.seesPictures('meta-llama/llama-4-scout-17b-16e-instruct'));
+  require('../lib/store').data.ai.gq = { baseUrl: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', apiKey: 'gsk_test1234', imageModel: '', sttModel: '', ttsModel: '', ttsVoice: '', updatedAt: Date.now() };
+  st = ai.settings('gq');
+  ok('the console shows free voice replies and free drawing', st.provider === 'groq' && st.ttsModel === 'canopylabs/orpheus-v1-english' && st.freeImage === true);
+  seen.audioModel = '';
+  out = await ai.autoReply('gq', [{ fromMe: false, text: '[voice received]' }], '', { media: { kind: 'voice', mime: 'audio/ogg; codecs=opus', data: Buffer.from('fake-ogg').toString('base64') } });
+  ok('groq transcription uses multipart with whisper-large-v3', seen.audioModel === 'whisper-large-v3' && out.heard === true, seen.audioModel);
+  reply = 'Here you go! [[IMAGE: a red ladybug]]';
+  out = await ai.autoReply('gq', [{ fromMe: false, text: 'draw a ladybug' }], '', {});
+  ok('with no image model the picture is drawn for free', !!out.image && out.image.free === true && out.image.mime === 'image/png', String(out.imageError || JSON.stringify(out.image)));
+  speechAs = 'wav';
+  const sp2 = await ai.speak('gq', 'Hello there');
+  const gqAsk = seen.speech[seen.speech.length - 1];
+  ok('groq speech asks for wav and the autumn voice', gqAsk.response_format === 'wav' && gqAsk.voice === 'autumn' && gqAsk.model === 'canopylabs/orpheus-v1-english');
+  ok('the wav goes out as a plain audio file', sp2.ptt === false && sp2.mime === 'audio/wav');
   speechAs = 'ogg';
   global.fetch = realFetch;
 

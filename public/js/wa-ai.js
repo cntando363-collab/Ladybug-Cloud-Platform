@@ -52,17 +52,22 @@
     }
     return `<section class="wa-ai-sec">
       <h4>Connect a provider</h4>
-      <p class="wa-note">Ladybug does not ship an AI key. Paste your own OpenAI-compatible provider and the console will use it for this account only.</p>
-      <label class="wa-field"><span>Base URL</span><input id="aiUrl" placeholder="https://openrouter.ai/api/v1" value="${esc((cfg && cfg.baseUrl) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Model</span><input id="aiModel" placeholder="openai/gpt-4o-mini" value="${esc((cfg && cfg.model) || '')}" autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>API key</span><input id="aiKey" type="password" placeholder="sk-or-v1-..." autocomplete="off" spellcheck="false"></label>
-      <label class="wa-field"><span>Image model (optional): lets the AI draw pictures when someone asks</span><input id="aiImgModel" placeholder="bytedance-seed/seedream-4.5" value="${esc((cfg && cfg.imageModel) || '')}" autocomplete="off" spellcheck="false"></label>
+      <p class="wa-note">Ladybug does not ship an AI key. Paste your own OpenAI-compatible provider and the console will use it for this account only. <b>Groq has a free tier</b> that covers chat, voice notes, voice replies and picture reading — drawing works with no key at all.</p>
+      <div class="wa-ai-presets">
+        <button type="button" class="wa-btn ghost sm" data-preset="groq">Groq &middot; free</button>
+        <button type="button" class="wa-btn ghost sm" data-preset="openrouter">OpenRouter</button>
+        <button type="button" class="wa-btn ghost sm" data-preset="openai">OpenAI</button>
+      </div>
+      <label class="wa-field"><span>Base URL</span><input id="aiUrl" placeholder="https://api.groq.com/openai/v1" value="${esc((cfg && cfg.baseUrl) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Model</span><input id="aiModel" placeholder="openai/gpt-oss-120b" value="${esc((cfg && cfg.model) || '')}" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>API key</span><input id="aiKey" type="password" placeholder="gsk_... (free at console.groq.com)" autocomplete="off" spellcheck="false"></label>
+      <label class="wa-field"><span>Image model (optional — leave blank for free drawing)</span><input id="aiImgModel" placeholder="blank = free Pollinations" value="${esc((cfg && cfg.imageModel) || '')}" autocomplete="off" spellcheck="false"></label>
       <label class="wa-field"><span>Voice note model (optional, default ${esc((cfg && cfg.sttDefault) || 'whisper-1')}): lets the AI understand voice notes</span><input id="aiSttModel" placeholder="${esc((cfg && cfg.sttDefault) || 'whisper-1')}" value="${esc((cfg && cfg.sttModel) || '')}" autocomplete="off" spellcheck="false"></label>
       <label class="wa-field"><span>Voice reply model (optional${cfg && cfg.ttsDefault ? ', e.g. ' + esc(cfg.ttsDefault) : ''}): lets the AI answer with a voice note</span><input id="aiTtsModel" placeholder="${esc((cfg && cfg.ttsDefault) || 'tts-1')}" value="${esc((cfg && cfg.ttsModel) || '')}" autocomplete="off" spellcheck="false"></label>
       <label class="wa-field"><span>Voice (optional, default ${esc((cfg && cfg.voiceDefault) || 'alloy')})</span><input id="aiTtsVoice" placeholder="${esc((cfg && cfg.voiceDefault) || 'alloy')}" value="${esc((cfg && cfg.ttsVoice) || '')}" autocomplete="off" spellcheck="false"></label>
-      <p class="wa-note">Pictures people send are read with the main model above, so pick one that can see images (for example <code>openai/gpt-4o</code> or <code>openai/gpt-4o-mini</code>). Voice notes and drawing use your provider's speech and image endpoints, so they only work if your provider offers them. On OpenRouter, leave the voice note model blank and it uses <code>openai/whisper-large-v3</code>.</p>
+      <p class="wa-note">Pictures people send are read with the main model above, so pick one that can see images (for example <code>openai/gpt-4o</code> on OpenRouter, or <code>meta-llama/llama-4-scout-17b-16e-instruct</code> on Groq). Leave the voice note model blank and it uses the provider's default. <b>Drawing needs no key</b>: with the image model blank the AI draws with the free Pollinations service. If a paid image model runs out of credit, drawing falls back to free automatically.</p>
       <div class="wa-ai-act"><button class="wa-btn" id="aiSave">Save provider</button>${cfg && cfg.configured ? '<button class="wa-btn ghost" id="aiRemove">Remove key</button>' : ''}</div>
-      <p class="wa-note">Works with OpenAI, Groq, Together, OpenRouter, Fireworks, vLLM, LM Studio and anything else that speaks <code>/chat/completions</code>. https is required; http is allowed only for a local model on 127.0.0.1.</p>
+      <p class="wa-note">Works with Groq, OpenAI, Together, OpenRouter, Fireworks, vLLM, LM Studio and anything else that speaks <code>/chat/completions</code>. https is required; http is allowed only for a local model on 127.0.0.1.</p>
     </section>`;
   }
 
@@ -89,6 +94,22 @@
       }
     };
     const s = box.querySelector('#aiSave'); if (s) s.onclick = save;
+    // One-click presets. Groq is first because its free tier needs no card.
+    const PRESETS = {
+      groq: { url: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', img: '', stt: 'whisper-large-v3', tts: 'canopylabs/orpheus-v1-english', voice: 'autumn' },
+      openrouter: { url: 'https://openrouter.ai/api/v1', model: 'openai/gpt-4o', img: 'bytedance-seed/seedream-4.5', stt: 'openai/whisper-large-v3', tts: 'mistralai/voxtral-mini-tts-2603', voice: 'en_paul_neutral' },
+      openai: { url: 'https://api.openai.com/v1', model: 'gpt-4o-mini', img: '', stt: 'whisper-1', tts: 'gpt-4o-mini-tts', voice: 'alloy' },
+    };
+    box.querySelectorAll('[data-preset]').forEach((b) => {
+      b.onclick = () => {
+        const p = PRESETS[b.dataset.preset]; if (!p) return;
+        const set = (id, v) => { const el = box.querySelector(id); if (el) el.value = v; };
+        set('#aiUrl', p.url); set('#aiModel', p.model); set('#aiImgModel', p.img);
+        set('#aiSttModel', p.stt); set('#aiTtsModel', p.tts); set('#aiTtsVoice', p.voice);
+        const k = box.querySelector('#aiKey'); if (k) k.focus();
+        C.toast(b.dataset.preset === 'groq' ? 'Groq free preset filled — paste your free key' : 'Preset filled — paste your key');
+      };
+    });
     const e2 = box.querySelector('#aiEdit'); if (e2) e2.onclick = () => { cfg = Object.assign({}, cfg, { configured: false }); redraw(); };
     const r = box.querySelector('#aiRemove');
     if (r) r.onclick = async () => {

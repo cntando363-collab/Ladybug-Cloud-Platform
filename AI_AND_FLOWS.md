@@ -23,6 +23,7 @@ buttons that would fail.
 | **Suggest replies** | AI panel, current chat | Reads the last ~30 messages, asks the model for three short, ready-to-send replies, shows them as chips. Tapping one puts it in the composer — nothing is sent for you. |
 | **Summarise** | AI panel, current chat | Returns a fixed-shape summary: `Summary`, `Open questions`, `Promises or deadlines`, `Next step`. Good for catching up on a long thread or a group. |
 | **Rewrite / change tone** | AI panel, current chat | Rewrites whatever is already in the composer. Tones: shorter, friendlier, more formal, more apologetic, more confident. |
+| **Translate draft** | AI panel, current chat | Translates whatever is in the message box into Shona, Ndebele, Portuguese, French, Swahili, Spanish, Chichewa, Afrikaans, German or English (the default for any other value). Shows the result with **Use this** and **Copy**; nothing is sent for you. |
 | **Transcribe voice note** | Any incoming voice bubble | A small **AI text** pill appears under the player; one tap turns the audio into text in a dialog you can copy. |
 
 ### Provider setup

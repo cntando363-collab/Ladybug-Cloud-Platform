@@ -198,6 +198,7 @@ section('wa-ai: requests against a local provider');
         let content = '1. Sure, that works for me.\n2. Can we do it tomorrow?\n3. Thanks, I will check and come back to you.';
         if (/Summarise/.test(sys) || /Summarise/.test(seen.lastBody.messages[1].content)) content = 'Summary: they agreed on the plan.\nOpen questions: none.\nPromises or deadlines: invoice by Friday.\nNext step: send the invoice.';
         if (/Rewrite/.test(seen.lastBody.messages[1].content)) content = 'Shorter version.';
+        if (/Translate the message/.test(seen.lastBody.messages[1].content)) content = '"Ndatenda, ndichakutumira mangwana."';
         res.setHeader('Content-Type', 'application/json');
         return res.end(JSON.stringify({ model: 'stub-1', choices: [{ message: { content } }], usage: { prompt_tokens: 12, completion_tokens: 20 } }));
       }
@@ -237,6 +238,16 @@ section('wa-ai: requests against a local provider');
   const rw = await ai.rewrite('u2', 'Hey, I wanted to ask if you could maybe send it?', 'shorter');
   eq('rewrite returns the provider text', rw.text, 'Shorter version.');
   eq('the tone is echoed back', rw.tone, 'shorter');
+
+  const tl = await ai.translate('u2', 'Thank you, I will send it tomorrow.', 'Shona');
+  eq('translate returns the provider text without quotes', tl.text, 'Ndatenda, ndichakutumira mangwana.');
+  eq('the target language is echoed back', tl.target, 'Shona');
+  ok('the target language is named in the prompt', /into Shona/.test(seen.lastBody.messages[1].content));
+  const tl2 = await ai.translate('u2', 'Hello there', 'Klingon');
+  eq('an unknown target falls back to English', tl2.target, 'English');
+  let trThrew = false;
+  try { await ai.translate('u2', '  ', 'Shona'); } catch (e) { trThrew = /Write something/.test(e.message); }
+  ok('an empty draft cannot be translated', trThrew);
 
   const tr = await ai.transcribe('u2', { data: Buffer.from('fake-ogg-audio').toString('base64'), mime: 'audio/ogg', name: 'voice.ogg' });
   ok('transcription returns text', /transcribed voice note/.test(tr.text));

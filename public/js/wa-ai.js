@@ -24,6 +24,7 @@
   const SPARK = '<svg viewBox="0 0 24 24" width="24" height="24"><path fill="currentColor" d="M12 2l1.9 5.6L19.5 9.5 13.9 11.4 12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2zm6.5 11l.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9.9-2.6z"/></svg>';
 
   const TONES = ['shorter', 'friendlier', 'more formal', 'more apologetic', 'more confident'];
+  const LANGS = ['English', 'Shona', 'Ndebele', 'Portuguese', 'French', 'Swahili', 'Spanish', 'Chichewa', 'Afrikaans', 'German'];
 
   /* One panel at a time, same rule the rest of the console follows. */
   function dlg(html) {
@@ -172,6 +173,12 @@
             </label>
             <button class="wa-btn ghost sm" id="aiRw">Rewrite</button>
           </div>
+          <div class="wa-ai-rewrite">
+            <label class="wa-field inline"><span>Translate my draft</span>
+              <select id="aiLang">${LANGS.map((l) => `<option value="${esc(l)}">${esc(l)}</option>`).join('')}</select>
+            </label>
+            <button class="wa-btn ghost sm" id="aiTr">Translate</button>
+          </div>
           <p class="wa-note">Only the messages in this chat are sent, and only when you press one of these buttons.</p>
         </section>` : ''}
         <div class="wa-dialog-act"><button class="wa-btn" data-x>Done</button></div>`;
@@ -251,6 +258,23 @@
         done(sum);
       };
 
+      const tr = box.querySelector('#aiTr');
+      if (tr) tr.onclick = async () => {
+        const ta = document.getElementById('waText');
+        const text = ta ? ta.value.trim() : '';
+        if (!text) return C.toast('Type a draft in the message box first', 'err');
+        busy(tr, 'Translating...');
+        try {
+          const r = await run(box, 'translate', { text, target: box.querySelector('#aiLang').value });
+          out.innerHTML = `<div class="wa-ai-label">Translated to ${esc(r.target)}</div><div class="wa-ai-sum">${esc(r.text).replace(/\n/g, '<br>')}</div>
+            <div class="wa-ai-act"><button class="wa-btn sm" id="aiUse">Use this</button><button class="wa-btn ghost sm" id="aiCopy">Copy</button></div>
+            <div class="wa-ai-meta">${esc(r.model || '')}</div>`;
+          out.querySelector('#aiUse').onclick = () => insertDraft(r.text);
+          out.querySelector('#aiCopy').onclick = () => { navigator.clipboard.writeText(r.text).then(() => C.toast('Copied'), () => C.toast('Copy failed', 'err')); };
+        } catch (e) { out.innerHTML = `<div class="wa-ai-err">${esc(e.message)}</div>`; }
+        done(tr);
+      };
+
       const rw = box.querySelector('#aiRw');
       if (rw) rw.onclick = async () => {
         const ta = document.getElementById('waText');
@@ -328,7 +352,7 @@
     const rail = document.querySelector('.wa-rail');
     if (rail && !document.getElementById('waAiBtn')) {
       const b = document.createElement('button');
-      b.className = 'wa-rail-btn'; b.id = 'waAiBtn'; b.title = 'AI assistant (replies, summary, rewrite, transcription)';
+      b.className = 'wa-rail-btn'; b.id = 'waAiBtn'; b.title = 'AI assistant (replies, summary, rewrite, translate, transcription)';
       b.innerHTML = SPARK;
       b.onclick = open;
       rail.insertBefore(b, rail.querySelector('.wa-rail-grow'));

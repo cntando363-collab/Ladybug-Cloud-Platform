@@ -141,6 +141,20 @@ const book = require('../lib/wa-book');
   let pp = book.aiPersonGet('bot3', J2);
   ok('chat marked as getting-to-know, asking name', pp.status === 'asked' && pp.asking === 'name' && pp.tried.name === 1);
 
+  console.log('\n".command" messages are never answered by the AI');
+  const dc = require('../lib/bot-shims/webBridge')._isDotCommand;
+  ok('commands are recognised', ['.menu', '.song faded', '  .help', '.ping', '.Weekly love'].every(dc));
+  ok('ordinary text is not a command', ['hello', '...', '.. ok', '. hi', '.5 kg please', 'price is 3.50', '', 'say .menu'].every((t) => !dc(t)));
+  const before = lastBody;
+  const rc = await ask([{ fromMe: false, text: '.menu' }]);
+  ok('a lone command gets no AI reply', !rc.text && !!rc.error);
+  ok('the model was not called for a command', lastBody === before);
+  reply = 'Sure thing, it is $3.';
+  const rm = await ask([{ fromMe: false, text: '.menu' }, { fromMe: false, text: 'how much is delivery?' }]);
+  ok('a real question after a command is answered', !!rm.text);
+  ok('the command is kept out of the conversation sent to the model', !/\.menu/.test(lastBody.messages[1].content) && /delivery/.test(lastBody.messages[1].content));
+  reply = 'Hey, Ladybug here! What should I call you?';
+
   reply = '{"reply":"Tino, love it! Are you a student, business owner...?","name":"Tino","role":null,"age":null,"city":null,"country":null,"declined":false,"asked":"role"}';
   await ask([{ fromMe: false, text: 'hi' }, { fromMe: true, text: 'q' }, { fromMe: false, text: 'Tino' }]);
   pp = book.aiPersonGet('bot3', J2);

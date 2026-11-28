@@ -1,0 +1,150 @@
+/**
+ * AI auto-respond with pictures, voice notes and image generation.
+ * Run: node test/ai-media.test.js
+ * The provider is a local HTTP stub: no network, no key.
+ */
+const os = require('os');
+const path = require('path');
+const fs = require('fs');
+const http = require('http');
+
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'ladybug-media-test-'));
+
+const ai = require('../lib/wa-ai');
+const book = require('../lib/wa-book');
+const bots = require('../lib/bots');
+
+(async () => {
+  let pass = 0, fail = 0;
+  const ok = (n, c, x) => { if (c) { pass++; console.log('  \u2713 ' + n); } else { fail++; console.log('  \u2717 ' + n + (x ? ' -> ' + x : '')); } };
+
+  const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+  const seen = { chat: [], images: [], audio: 0, audioModel: '' };
+  let reply = 'Nice picture!';
+  let rejectVision = false;
+  let imageAs = 'b64';
+  let port = 0;
+  const srv = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const buf = Buffer.concat(chunks);
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url === '/v1/chat/completions') {
+        const body = JSON.parse(buf.toString('utf8'));
+        seen.chat.push(body);
+        const user = body.messages[body.messages.length - 1].content;
+        if (rejectVision && Array.isArray(user)) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'image input not supported' } })); }
+        return res.end(JSON.stringify({ model: 'stub', choices: [{ message: { content: reply } }], usage: {} }));
+      }
+      if (req.url === '/v1/audio/transcriptions') {
+        seen.audio++;
+        const m = /name="model"\r\n\r\n([^\r]+)/.exec(buf.toString('latin1'));
+        seen.audioModel = m ? m[1] : '';
+        return res.end(JSON.stringify({ text: 'Please send me the price list' }));
+      }
+      if (req.url === '/v1/images/generations') {
+        const body = JSON.parse(buf.toString('utf8'));
+        seen.images.push(body);
+        if (imageAs === 'url') return res.end(JSON.stringify({ data: [{ url: `http://127.0.0.1:${port}/files/pic.png` }] }));
+        if (imageAs === 'fail') { res.statusCode = 500; return res.end(JSON.stringify({ error: { message: 'boom' } })); }
+        return res.end(JSON.stringify({ data: [{ b64_json: PNG.toString('base64') }] }));
+      }
+      if (req.url === '/files/pic.png') { res.setHeader('Content-Type', 'image/png'); return res.end(PNG); }
+      res.statusCode = 404; res.end('{}');
+    });
+  });
+  await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+  port = srv.address().port;
+  const base = `http://127.0.0.1:${port}/v1`;
+  const hist = [{ fromMe: false, text: 'hi' }, { fromMe: true, text: 'Hey!' }, { fromMe: false, text: '[image received]' }];
+  const lastUser = () => seen.chat[seen.chat.length - 1].messages[1].content;
+  const lastSys = () => seen.chat[seen.chat.length - 1].messages[0].content;
+
+  console.log('\nsettings');
+  let st = await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: 'sk-test-12345678' });
+  ok('image and voice models default to empty', st.imageModel === '' && st.sttModel === '');
+  st = await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: '', imageModel: 'img-1', sttModel: 'stt-1' });
+  ok('image and voice models are saved', st.imageModel === 'img-1' && st.sttModel === 'stt-1');
+  st = await ai.save('m1', { baseUrl: base, model: 'vision-1', apiKey: '' });
+  ok('leaving them out keeps the saved values', st.imageModel === 'img-1' && st.sttModel === 'stt-1');
+  ok('the key is still never returned', !JSON.stringify(st).includes('sk-test-12345678'));
+
+  console.log('\npictures');
+  const media = { kind: 'image', mime: 'image/png', data: PNG.toString('base64') };
+  reply = 'That looks like a tiny pixel.';
+  let out = await ai.autoReply('m1', hist, '', { media });
+  ok('the picture is attached to the last message', Array.isArray(lastUser()) && lastUser().some((p) => p.type === 'image_url' && p.image_url.url.startsWith('data:image/png;base64,')));
+  ok('the model is told it can see', /you can see it/.test(lastSys()));
+  ok('the reply comes back and saw=true', out.text === reply && out.saw === true);
+  rejectVision = true;
+  out = await ai.autoReply('m1', hist, '', { media });
+  ok('a model without vision falls back to text only', typeof lastUser() === 'string' && out.saw === false && !!out.text);
+  ok('the fallback prompt does not claim it can see', !/you can see it/.test(lastSys()));
+  rejectVision = false;
+  out = await ai.autoReply('m1', hist, '', { media: { kind: 'image', mime: 'application/x-evil', data: 'AAAA' } });
+  ok('an unsupported picture type is ignored', typeof lastUser() === 'string' && out.saw === false);
+
+  console.log('\nvoice notes');
+  reply = 'Sure, sending it now.';
+  out = await ai.autoReply('m1', [{ fromMe: false, text: '[voice received]' }], '', { media: { kind: 'voice', mime: 'audio/ogg', data: Buffer.from('fake-ogg').toString('base64') } });
+  ok('the voice note was transcribed with the speech model', seen.audio === 1 && seen.audioModel === 'stt-1', seen.audioModel);
+  ok('the spoken words reach the model', /Please send me the price list/.test(lastUser()));
+  ok('the model is told it was a voice note', /was a voice note/.test(lastSys()) && out.heard === true);
+
+  console.log('\ndrawing pictures');
+  reply = 'Here is your ladybug! [[IMAGE: a red ladybug on a green leaf, macro photo]]';
+  out = await ai.autoReply('m1', [{ fromMe: false, text: 'draw me a ladybug' }], '', {});
+  ok('the model is told it can draw', /You CAN create pictures/.test(lastSys()));
+  ok('the provider is asked for the picture', seen.images.length === 1 && seen.images[0].model === 'img-1' && /red ladybug/.test(seen.images[0].prompt));
+  ok('the picture comes back as base64 png', out.image && out.image.mime === 'image/png' && Buffer.from(out.image.data, 'base64').equals(PNG));
+  ok('the tag is removed from the caption', out.text === 'Here is your ladybug!');
+  imageAs = 'url';
+  out = await ai.autoReply('m1', [{ fromMe: false, text: 'draw me a ladybug' }], '', {});
+  ok('a provider that answers with a URL works too', out.image && Buffer.from(out.image.data, 'base64').equals(PNG));
+  imageAs = 'fail';
+  out = await ai.autoReply('m1', [{ fromMe: false, text: 'draw me a ladybug' }], '', {});
+  ok('a failed drawing keeps the text and flags the error', !out.image && !!out.imageError && out.text === 'Here is your ladybug!');
+  reply = '[[IMAGE: a cat]]';
+  out = await ai.autoReply('m1', [{ fromMe: false, text: 'draw a cat' }], '', {});
+  ok('a tag with no caption still gets a human line when it fails', !!out.text && !/\[\[/.test(out.text));
+  imageAs = 'b64';
+  out = await ai.autoReply('m1', [{ fromMe: false, text: 'draw a cat' }], '', { canDraw: false });
+  ok('drawing can be switched off per request (hourly cap)', !out.image && /cannot create pictures/.test(lastSys()));
+
+  await ai.save('m2', { baseUrl: base, model: 'vision-1', apiKey: 'sk-test-12345678' });
+  reply = 'Sure! [[IMAGE: a dog]]';
+  const before = seen.images.length;
+  out = await ai.autoReply('m2', [{ fromMe: false, text: 'draw a dog' }], '', {});
+  ok('without an image model nothing is generated and the tag never leaks', seen.images.length === before && !out.image && !/\[\[/.test(out.text));
+  ok('without an image model the AI is told it cannot draw', /cannot create pictures/.test(lastSys()));
+  let threw = false;
+  try { await ai.generateImage('m2', 'a dog'); } catch (e) { threw = e.status === 409; }
+  ok('generateImage without a model answers 409', threw);
+
+  console.log('\nbot -> platform');
+  book.setAuto('bm', { aiReply: { enabled: true, askWho: false } });
+  const ask = (m) => new Promise((resolve) => {
+    bots._answerAiRequest({ botId: 'bm' }, { userId: 'm1' }, { connected: true, send: (x) => resolve(x) }, Object.assign({ id: 'r', jid: '263771111111@s.whatsapp.net' }, m));
+  });
+  reply = 'Lovely! [[IMAGE: a sunset over Harare]]';
+  let r = await ask({ history: [{ fromMe: false, text: 'draw a sunset' }] });
+  ok('the platform returns the text and the picture', r.type === 'ai-response' && r.text === 'Lovely!' && r.image && r.image.data);
+  reply = 'I see a pixel.';
+  r = await ask({ history: [{ fromMe: false, text: '[image received]' }], media });
+  ok('a downloaded picture is passed to the model', Array.isArray(lastUser()) && r.text === 'I see a pixel.');
+  r = await ask({ history: [{ fromMe: false, text: '[image received]' }], media: { kind: 'image', mime: 'image/png', data: 'not base64 !!' } });
+  ok('malformed media is dropped, not trusted', typeof lastUser() === 'string' && !!r.text);
+  r = await ask({ history: [{ fromMe: false, text: '[image received]' }], media: { kind: 'video', mime: 'video/mp4', data: 'AAAA' } });
+  ok('other media kinds are never forwarded', typeof lastUser() === 'string');
+  // The hourly picture cap: 20 per bot.
+  reply = 'Here! [[IMAGE: a star]]';
+  const have = seen.images.length;
+  let got = 0;
+  for (let i = 0; i < 22; i++) { const x = await ask({ history: [{ fromMe: false, text: 'draw a star' }] }); if (x.image) got++; }
+  ok('picture generation is capped per bot per hour', got <= 19 && got >= 1 && seen.images.length - have === got, `got ${got}`);
+
+  srv.close();
+  console.log(`\n${pass} passed, ${fail} failed`);
+  process.exit(fail ? 1 : 0);
+})().catch((e) => { console.error(e); process.exit(1); });

@@ -55,6 +55,27 @@ chat as if it were a photo.
 command then answers that image generation is switched off. That is the setting to use if
 your customers' prompts must never touch a third party.
 
+## 🎧 `.shazam` — name that song
+
+```
+.shazam                      # reply to a voice note, audio or video
+.shazam 30                   # listen from second 30 of the clip
+.shazam https://site/clip.mp3
+.shazam status               # is the Shazam service configured?
+```
+
+Aliases: `.whatsong` `.findsong` `.identify` `.songid` `.recognize`
+
+The bot trims the clip to 20 seconds, sends it to the Ladybug API
+(`POST /v1/shazam/recognize` on `lbapis.opik.net`) and replies with the title, artist,
+album, genre, release year and Shazam / Spotify / Apple Music links, plus the cover art.
+Files over 50 MB are refused. Set these on the bot's environment:
+
+```
+LB_API_KEY=...                         # required (X-API-Key)
+LB_API_URL=https://lbapis.opik.net     # optional, this is the default
+```
+
 ## 🐞 `.bug` — report something broken
 
 ```

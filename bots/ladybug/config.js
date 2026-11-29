@@ -70,7 +70,11 @@ module.exports = {
       remove_bg: ''
     },
 
-      // Ladybug Mini media API (song/video/tiktok/facebook/instagram downloaders)
+      // Ladybug API (lbapis.opik.net) - used by .shazam. Set LB_API_KEY on the bot's environment.
+    lbApiUrl: (process.env.LB_API_URL || 'https://lbapis.opik.net').replace(/\/$/, ''),
+    lbApiKey: process.env.LB_API_KEY || '',
+
+    // Ladybug Mini media API (song/video/tiktok/facebook/instagram downloaders)
     // Change once here — all media commands read from this.
     mediaApiUrl: (process.env.YT_API_URL || 'https://knightbotapi.stream').replace(/\/$/, ''),
     mediaApiKey: process.env.YT_API_KEY || 'knight',

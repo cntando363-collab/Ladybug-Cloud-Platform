@@ -105,6 +105,13 @@
     });
   }
 
+  // Also catch up when a browser tab or the installed app comes back to the foreground.
+  var hiddenAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 15000 && window.__lbResume) { try { window.__lbResume(); } catch (e) {} }
+  });
+
   var deferred = null;
   var btn = null;
 

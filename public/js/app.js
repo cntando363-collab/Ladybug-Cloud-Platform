@@ -369,6 +369,7 @@ async function renderLanding() {
         <div class="hero-cta reveal">
           <a href="#/register" class="btn btn-primary btn-lg">Start free &mdash; no card <span class="arrow">&rarr;</span></a>
           <a href="#/pricing" class="btn btn-lg btn-outline">See pricing</a>
+          <a href="/download/android" class="btn btn-lg btn-outline" data-android-dl>&#129302; Android app</a>
         </div>
         <ul class="hero-ticks reveal">
           <li><span>&#9889;</span> Live in ~2 minutes</li>
@@ -443,6 +444,18 @@ async function renderLanding() {
       <div class="sb-item reveal"><b>24/7</b><span>Always-on hosting</span></div>
       <div class="sb-item reveal"><b>42+</b><span>Bot commands</span></div>
       <div class="sb-item reveal"><b>7 days</b><span>Free, no card</span></div>
+    </div>
+  </section>
+
+  <section class="section" id="android-app" data-android-dl>
+    <div class="wrap">
+      <div class="section-title center reveal">
+        <span class="kicker">Android app</span>
+        <h2>Take Ladybug Cloud with you</h2>
+        <p>Manage your bots, chats and files from your phone with the full app layout &mdash; bottom tabs, every console tool, camera uploads and notifications.</p>
+        <p style="margin-top:18px"><a href="/download/android" class="btn btn-primary btn-lg">&#11015; Download for Android</a></p>
+        <p class="muted" style="margin-top:12px;font-size:.9rem">Free &middot; Android 7.0+ &middot; about 1.5&nbsp;MB &middot; open the downloaded file and allow &ldquo;Install unknown apps&rdquo; if Android asks.</p>
+      </div>
     </div>
   </section>
 
@@ -717,6 +730,8 @@ async function renderLanding() {
 
 /* ---------------- landing interactions ---------------- */
 function initLanding() {
+  // The Android download is pointless inside the app itself and on iPhones/iPads.
+  if (/LadybugCloudApp|iPhone|iPad|iPod/.test(navigator.userAgent)) $$('[data-android-dl]').forEach((el) => el.remove());
   // ZiG prices (rate is set by the admin)
   api('/api/prices').then((p) => {
     $$('[data-zig]').forEach((el) => { el.textContent = `or ${zigFmt(parseFloat(el.dataset.zig), p.zigPerUsd)}${el.hasAttribute('data-zig-suffix') ? ' for 100 coins' : ' per month'}`; });

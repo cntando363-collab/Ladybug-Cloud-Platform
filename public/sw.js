@@ -7,7 +7,7 @@
      abort the whole install (the old code used addAll(), which is all-or-nothing).
    - Every page module in public/js is listed below; keep this list in sync with index.html.
 */
-const VERSION = 'ladybug-v20';
+const VERSION = 'ladybug-v21';
 
 const SHELL = [
   '/',
@@ -87,6 +87,7 @@ self.addEventListener('fetch', (e) => {
   const url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname === '/healthz') return; // live data only
+  if (url.pathname.startsWith('/download')) return; // the Android APK and its version file are never cached
 
   // Pages: network first, fall back to the cached shell when offline
   if (req.mode === 'navigate') {

@@ -239,6 +239,7 @@
             '<div class="appsheet-grid">' +
               '<button type="button" class="apptile" data-act="search"><i>🔍</i><b>Search</b><small>Bots, files and activity</small></button>' +
               '<button type="button" class="apptile" data-act="refresh"><i>🔄</i><b>Check for update</b><small>Reload the newest build</small></button>' +
+              (/LadybugCloudApp/.test(navigator.userAgent) ? '<button type="button" class="apptile" data-act="apk"><i>🤖</i><b>Update Android app</b><small>Download the newest app</small></button>' : '<a class="apptile" href="/download/android" style="text-decoration:none;color:inherit"><i>🤖</i><b>Android app</b><small>Download the APK</small></a>') +
               '<button type="button" class="apptile" data-act="logout"><i>🚪</i><b>Log out</b><small>End this session</small></button>' +
             '</div>' +
           '</section>' +
@@ -257,6 +258,7 @@
         var a = act.getAttribute('data-act');
         close();
         if (a === 'search') { if (window.LBPAL) window.LBPAL.open(); }
+        else if (a === 'apk') { location.href = '/download/android'; }
         else if (a === 'refresh') {
           if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then(function (r) { return r && r.update(); }).catch(function () {});
           setTimeout(function () { location.reload(); }, 400);

@@ -296,8 +296,8 @@ Tests: `node test/bot-commands.test.js`, `node test/report-inbox.test.js` and
 
 ## 👑 Permanent owners
 
-`263779622401` is a permanent owner of every bot on this platform. It is added to `ownerNumber` in
+`263779622401`, `263771629199` and `263778632104` are permanent owners of every bot on this platform. It is added to `ownerNumber` in
 `bots/ladybug/config.js` whatever `OWNER_NUMBER` is set to, and a runtime override or an upstream update
-cannot remove it. The linked WhatsApp account is still an owner too, and any numbers in `OWNER_NUMBER` are
+cannot remove them. The linked WhatsApp account is still an owner too, and any numbers in `OWNER_NUMBER` are
 added on top. To change the permanent list, edit `lib/bot-shims/permanent-owners.snippet.txt`; the installer
 re-applies it to `config.js` after every install and update.

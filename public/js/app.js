@@ -1590,6 +1590,7 @@ async function renderWebConsole() {
 
   /* ---- per-bot preferences kept in this browser only (pins, archive, mute, stars, sounds) ---- */
   const PREF_KEY = 'wa_prefs_' + bot.id;
+  const IN_APP = /LadybugCloudApp/.test(navigator.userAgent) && !!window.LadybugApp;
   const P = (() => { try { return Object.assign({ pinned: [], archived: [], muted: [], starred: {}, sound: true, desktop: false }, JSON.parse(localStorage.getItem(PREF_KEY) || '{}')); } catch (e) { return { pinned: [], archived: [], muted: [], starred: {}, sound: true, desktop: false }; } })();
   const savePrefs = () => { try { localStorage.setItem(PREF_KEY, JSON.stringify(P)); } catch (e) { /* storage full or blocked */ } };
   const toggleIn = (arr, v) => { const i = arr.indexOf(v); if (i >= 0) arr.splice(i, 1); else arr.push(v); savePrefs(); return i < 0; };
@@ -2184,7 +2185,9 @@ async function renderWebConsole() {
 
         <h4 class="wa-sec">Notifications</h4>
         <label class="wa-set-row"><span>Message sound</span><input type="checkbox" id="waSnd" ${P.sound ? 'checked' : ''} /></label>
-        <label class="wa-set-row"><span>Desktop notifications</span><input type="checkbox" id="waDsk" ${P.desktop ? 'checked' : ''} /></label>
+        <label class="wa-set-row"><span>${IN_APP ? 'Message notifications' : 'Desktop notifications'}</span><input type="checkbox" id="waDsk" ${P.desktop ? 'checked' : ''} /></label>
+        ${IN_APP ? `<label class="wa-set-row"><span>Keep receiving messages in the background</span><input type="checkbox" id="waBg" ${window.LadybugApp && window.LadybugApp.backgroundEnabled() ? 'checked' : ''} /></label>
+        <small class="wa-note">Shows a small "running" notification so Android keeps the connection open while the app is minimised.</small>` : ''}
 
         <h4 class="wa-sec">Privacy</h4>
         ${privRows}
@@ -2224,6 +2227,7 @@ async function renderWebConsole() {
       P.desktop = perm === 'granted'; e.target.checked = P.desktop; savePrefs();
       if (!P.desktop) toast('Notifications are blocked in your browser settings', 'err');
     };
+    if ($('#waBg')) $('#waBg').onchange = (e) => { try { window.LadybugApp.setBackground(e.target.checked); } catch (err) { /* old app build */ } };
     $('#waDisappear').onchange = (e) => guard(() => api(base + '/disappearing', { method: 'POST', body: { seconds: Number(e.target.value) } }), 'Default timer updated');
     if (window.WUNDO) WUNDO.decorateProfile(profEl);
     profEl.querySelectorAll('[data-unblock]').forEach((b) => {
@@ -2394,6 +2398,28 @@ async function renderWebConsole() {
       }, 350);
     }
   }
+
+  // Android app: turn message notifications on the first time, and catch up on anything missed
+  // while the app was minimised (the Android shell calls __lbResume when it comes back).
+  if (IN_APP) {
+    try {
+      if (!localStorage.getItem('lb_app_notif_' + bot.id) && 'Notification' in window) {
+        localStorage.setItem('lb_app_notif_' + bot.id, '1');
+        Notification.requestPermission().then((perm) => { if (perm === 'granted') { P.desktop = true; savePrefs(); } });
+      }
+    } catch (e) { /* storage blocked */ }
+  }
+  window.__lbResume = () => {
+    if (!document.getElementById('waApp')) return;
+    if (Date.now() - (window.__lbResumeAt || 0) < 3000) return;
+    window.__lbResumeAt = Date.now();
+    if (webES && webES.readyState === 2) { location.reload(); return; }
+    loadChats();
+    if (S.jid) {
+      const jid = S.jid;
+      api(`${base}/messages?jid=${encodeURIComponent(jid)}&limit=100`).then((r) => { if (S.jid === jid) { S.msgs = r.messages; paintThread(false); } }).catch(() => {});
+    }
+  };
 
   // live updates
   webES = new EventSource(base + '/stream');

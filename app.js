@@ -1672,6 +1672,9 @@ app.post('/api/bots/:id/web/brain/learned/clear', requireAuth, ownWeb('brainLear
 // Human takeover: pause the bot in one chat (or all of them), and resume it again
 app.get('/api/bots/:id/web/paused', requireAuth, ownWeb('paused'));
 app.post('/api/bots/:id/web/pause', requireAuth, (req, res) => { const b = ownBot(req, res, 'agent'); if (b) webconsole.pauseSet(b, req, res); });
+// Star ratings from the .rate command
+app.get('/api/bots/:id/web/ratings', requireAuth, ownWeb('ratings'));
+app.post('/api/bots/:id/web/ratings/handle', requireAuth, (req, res) => { const b = ownBot(req, res, 'agent'); if (b) webconsole.ratingHandle(b, req, res); });
 app.get('/api/bots/:id/web/labels', requireAuth, ownWeb('labels'));
 app.post('/api/bots/:id/web/labels', requireAuth, ownWeb('labelCreate'));
 app.post('/api/bots/:id/web/labels/assign', requireAuth, ownWeb('labelAssign'));

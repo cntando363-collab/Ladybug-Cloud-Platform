@@ -3101,3 +3101,27 @@ code { background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 25
 .wa-app[data-theme="light"] .wa-msg.them, .wa-app[data-theme="light"] .wa-msg.in { background: #ffffff; }
 .wa-app[data-theme="light"] .wa-compose { background: #f7faff; border-top-color: #e2e9f6; }
 .wa-app[data-theme="light"] .wa-btn.ghost { background: rgba(15, 40, 90, .05); color: #12306b; box-shadow: inset 0 0 0 1px rgba(15, 40, 90, .1); }
+
+/* ------------------------------------------------------------------ ratings (wa-ratings.js) */
+.wa-rate-top { display: flex; gap: 18px; align-items: center; margin: 4px 0 10px; }
+.wa-rate-avg { text-align: center; min-width: 96px; }
+.wa-rate-avg b { display: block; font-size: 38px; line-height: 1; color: var(--ink); }
+.wa-rate-avg span { display: block; margin-top: 4px; color: #f0b95e; letter-spacing: 2px; font-size: 14px; }
+.wa-rate-avg small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
+.wa-rate-bars { flex: 1; display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.wa-rate-bar { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+.wa-rate-bar span { width: 26px; }
+.wa-rate-bar i { flex: 1; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.wa-rate-bar u { display: block; height: 100%; border-radius: 4px; background: #f0b95e; }
+.wa-rate-bar em { width: 22px; text-align: right; font-style: normal; }
+.wa-rate-row { display: flex; align-items: flex-start; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); }
+.wa-rate-row:first-of-type { border-top: 0; }
+.wa-rate-row.done { opacity: .6; }
+.wa-rate-stars { flex: none; width: 74px; color: #f0b95e; font-size: 13px; letter-spacing: 1px; }
+.wa-rate-stars.s1, .wa-rate-stars.s2 { color: #e5604d; }
+.wa-rate-main { flex: 1; min-width: 0; }
+.wa-rate-main b { display: block; font-size: 13.5px; color: var(--ink); }
+.wa-rate-main p { margin: 2px 0; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.wa-rate-main p.muted { color: var(--muted); }
+.wa-rate-main small { color: var(--muted); font-size: 11.5px; }
+.wa-rate-row .wa-btn { flex: none; }

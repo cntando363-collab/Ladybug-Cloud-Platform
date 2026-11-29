@@ -35,3 +35,9 @@ When a chat has automatic translation enabled, the module hooks `WAX.afterPaint`
 ## Safety notes
 
 None of the three features sends a message, edits a message, or contacts a third party on the user's behalf. Notes and follow-ups are local metadata. The digest is computed from data the platform already stores. Auto-translate calls the same endpoint as the manual translate button and caches the result. The only new writes are to `db.data.waBook`, which is already the home of labels and saved contacts, and the existing store's debounced save and Mongo sync handle them like any other book change.
+
+## Ratings
+
+Customers rate the bot with `.rate 5` (see `BOT_COMMANDS.md`). The console has a **Ratings** panel (star button in the left rail, also in the installed app's tool sheet) that shows the average, a 1-5 star breakdown, the last 7 days, the latest comments, and a **Needs attention** list of every 1-2 star rating nobody has handled yet, oldest first. A badge on the rail button counts the unhandled low ratings. "Handled" only tidies the list; nothing is sent to the customer.
+
+Ratings reach the platform over the same IPC event as `.bug` and `.feedback` and are stored in `db.data.waBook[botId].reports` with `kind: 'rating'` and `stars`, so the panel works while the bot is stopped. The API is `GET /api/bots/:id/web/ratings` and `POST /api/bots/:id/web/ratings/handle` (`{ id: 'RTG-1A2B', done: true }`, agent role or above). The view is built by `ratingsView()` in `lib/wa-book.js`; the panel is `public/js/wa-ratings.js`.

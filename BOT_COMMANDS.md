@@ -76,6 +76,37 @@ LB_API_KEY=...                         # required (X-API-Key)
 LB_API_URL=https://lbapis.opik.net     # optional, this is the default
 ```
 
+## 🤖 `.chatgpt` — ask GPT-4o
+
+```
+.chatgpt what is a ladybug's lifespan?
+.chatgpt --web who won the last F1 race?     # live web access
+.chatgpt --model=gpt-4o-mini write a haiku
+```
+
+Reply to any message with `.chatgpt <question>` to ask about that message.
+Aliases: `.gpt` `.gpt4` `.gpt4o` `.openai`. (`.ai` and `.ask` still use the older provider.)
+Uses `POST /v1/chatgpt42/chat`; if the Ladybug API is out of quota the bot falls back to the older provider.
+
+## 📝 `.lyrics` — song lyrics (Genius)
+
+```
+.lyrics Blinding Lights The Weeknd
+```
+
+Sends the cover art, album and release date, then the full lyrics in chunks. Uses
+`GET /v1/genius/lyrics`, with the older providers as fallback.
+
+## 🔎 `.yts` — search YouTube
+
+```
+.yts lofi hip hop        # top 5
+.yts 10 lofi hip hop     # up to 10
+```
+
+Aliases: `.ytsearch` `.youtubesearch` `.yt`. Shows title, duration, views and link for each
+result; download with `.song <link>` or `.video <link>`. Uses `GET /v1/yt/search`.
+
 ## 🐞 `.bug` — report something broken
 
 ```

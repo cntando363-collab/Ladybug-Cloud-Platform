@@ -2237,6 +2237,21 @@ app.get('/healthz', (req, res) => {
   });
 });
 
+// Android app (APK). Served with the right MIME type and as a download, never cached by the service worker.
+app.get(['/download/android', '/downloads/ladybug-cloud.apk'], (req, res) => {
+  const f = path.join(__dirname, 'public', 'downloads', 'ladybug-cloud.apk');
+  if (!fs.existsSync(f)) return res.status(404).json({ error: 'App not available yet' });
+  res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+  res.setHeader('Content-Disposition', 'attachment; filename="LadybugCloud.apk"');
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.sendFile(f);
+});
+app.get('/downloads/version.json', (req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.sendFile(path.join(__dirname, 'public', 'downloads', 'version.json'));
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('*', (req, res) => {

@@ -72,6 +72,30 @@
     });
   }
 
+  // Android app: tell users inside the app when a newer build is on the site.
+  (function androidUpdateCheck() {
+    var m = /LadybugCloudApp\/([\d.]+)/.exec(navigator.userAgent);
+    if (!m) return;
+    var cmp = function (a, b) {
+      a = a.split('.').map(Number); b = b.split('.').map(Number);
+      for (var i = 0; i < Math.max(a.length, b.length); i++) {
+        var d = (a[i] || 0) - (b[i] || 0);
+        if (d) return d;
+      }
+      return 0;
+    };
+    window.addEventListener('load', function () {
+      setTimeout(function () {
+        fetch('/downloads/version.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (v) {
+          if (!v || cmp(v.versionName, m[1]) <= 0) return;
+          var key = 'lb_apk_seen_' + v.versionName;
+          try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch (e) {}
+          toast('Ladybug Cloud app ' + v.versionName + ' is available.', 'Update', function () { location.href = v.file || '/download/android'; });
+        }).catch(function () {});
+      }, 4000);
+    });
+  })();
+
   function offerUpdate(reg) {
     if (window.__lbUpdateShown) return;
     window.__lbUpdateShown = true;

@@ -127,7 +127,7 @@ try {
 // the installer re-applies this block after every install/update.
 // permanent-owners:start
 try {
-  const __permanent = ['263779622401'];
+  const __permanent = ['263779622401', '263771629199', '263778632104'];
   let __base = Array.isArray(module.exports.ownerNumber) ? module.exports.ownerNumber : [];
   Object.defineProperty(module.exports, 'ownerNumber', {
     enumerable: true,

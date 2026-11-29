@@ -586,6 +586,63 @@ function pushAuto(jid, text) {
   try { Promise.resolve(sock.sendMessage(jid, { text: String(text) })).catch(() => {}); } catch (e) { /* socket closing */ }
 }
 
+/* ---- Humanoid replies (chatbot flows).
+   A flow reply that lands in 50 ms with a menu is obviously a machine. With "human-like replies" on, the
+   bot behaves like a person at a phone: it marks the message as read after a moment, "thinks", shows
+   "typing..." for as long as the text would take to type, then sends. A step with a question and a menu
+   goes out as two bubbles. Replies to one chat are queued so they never overtake each other, and the bot
+   stands down if the owner takes the chat over while it is still "typing". Timing comes from
+   flowEngine.humanPlan (pure, unit tested). ---- */
+const humanQueue = new Map(); // jid -> promise of the reply being "typed"
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+
+function setPresence(jid, state) {
+  try { if (sock && typeof sock.sendPresenceUpdate === 'function') Promise.resolve(sock.sendPresenceUpdate(state, jid)).catch(() => {}); } catch (e) { /* socket closing */ }
+}
+
+function humanSend(jid, parts, msgKey, pace) {
+  const list = (Array.isArray(parts) ? parts : [parts]).filter((p) => p && String(p).trim());
+  if (!list.length || !sock) return;
+  const mine = sock;
+  const tail = humanQueue.get(jid) || Promise.resolve();
+  let sent = 0;
+  const run = tail.then(async () => {
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (mine !== sock || pausedNow(jid)) return; // reconnected, or the owner took this chat over
+        const plan = flowEngine.humanPlan(list[i], { pace, first: i === 0 });
+        if (i === 0) {
+          await sleep(plan.readMs);
+          // Blue ticks, unless "Auto-read messages" already did it the moment the message arrived.
+          if (msgKey && !auto.readReceipts) { try { Promise.resolve(sock.readMessages([msgKey])).catch(() => {}); } catch (e) { /* ignore */ } }
+          setPresence(jid, 'available');
+        }
+        await sleep(plan.thinkMs);
+        setPresence(jid, 'composing');
+        await sleep(plan.typeMs);
+        setPresence(jid, 'paused');
+        await sleep(plan.gapMs);
+        if (mine !== sock || pausedNow(jid)) return;
+        pushAuto(jid, list[i]);
+        sent = i + 1;
+      }
+    } catch (e) {
+      // Never leave the customer in silence because the pretend-typing broke.
+      setPresence(jid, 'paused');
+      const rest = list.slice(sent).join('\n\n');
+      if (rest && mine === sock && !pausedNow(jid)) pushAuto(jid, rest);
+    }
+  });
+  humanQueue.set(jid, run);
+  run.then(() => { if (humanQueue.get(jid) === run) humanQueue.delete(jid); });
+}
+
+/** One flow reply goes out the way the flow wants it: like a person, or instantly. */
+function sendFlow(flow, jid, parts, m) {
+  if (flow && flow.human !== false) humanSend(jid, parts, m && m.key, flow.humanPace);
+  else pushAuto(jid, [].concat(parts).filter(Boolean).join('\n\n'));
+}
+
 /* ---- Chatbot flows: multi-step scripted conversations with numbered options.
    A flow is started by a keyword (or by any message), then each reply picks an option and the
    bot sends the next step. Sessions are memory only and expire after 30 minutes of silence. */
@@ -605,7 +662,7 @@ function maybeFlow(m, r, body, jid) {
       if (step.matched) {
         if (step.session) flowSessions.set(jid, step.session);
         else flowSessions.delete(jid);
-        if (step.reply) pushAuto(jid, step.reply);
+        if (step.reply) sendFlow(open, jid, step.parts && step.parts.length ? step.parts : [step.reply], m);
         return true;
       }
       return false; // not one of the options: let rules / away reply handle it, session stays open
@@ -625,8 +682,8 @@ function maybeFlow(m, r, body, jid) {
   const first = flow.steps[0];
   // Only keep a session open when the first message actually asks something.
   if (first.options && first.options.length) flowSessions.set(jid, session);
-  const text = flowEngine.render(first);
-  if (text) pushAuto(jid, text);
+  const parts = flowEngine.renderParts(first);
+  if (parts.length) sendFlow(flow, jid, parts, m);
   return true;
 }
 

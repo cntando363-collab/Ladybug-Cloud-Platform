@@ -138,7 +138,7 @@ module.exports = [
   },
   {
     name: 'feedback',
-    aliases: ['rate', 'review'],
+    aliases: ['review'],
     category: 'general',
     description: 'Send feedback about the bot',
     usage: '.feedback <your thoughts>',

@@ -28,7 +28,7 @@
   }
 
   const newId = () => Math.random().toString(16).slice(2, 10) + Math.random().toString(16).slice(2, 6);
-  const blank = () => ({ id: newId(), name: '', enabled: true, match: '', exact: false, any: false, cooldownMin: 0, steps: [{ text: '', options: [] }] });
+  const blank = () => ({ id: newId(), name: '', enabled: true, match: '', exact: false, any: false, cooldownMin: 0, human: true, humanPace: 'natural', steps: [{ text: '', options: [] }] });
 
   async function load() {
     const r = await C.api(C.base + '/automation');
@@ -83,6 +83,10 @@
         <label class="wa-field inline"><span>Do not restart for</span>
           <select id="flCd">${[0, 15, 60, 180, 720, 1440].map((m) => `<option value="${m}" ${Number(f.cooldownMin) === m ? 'selected' : ''}>${m === 0 ? 'no cooldown' : m < 60 ? m + ' minutes' : (m / 60) + (m === 60 ? ' hour' : ' hours')}</option>`).join('')}</select>
         </label>
+        <label class="wa-check"><input type="checkbox" id="flHuman" ${f.human === false ? '' : 'checked'}> Human-like replies (reads the message, shows &ldquo;typing&hellip;&rdquo;, then answers)</label>
+        <label class="wa-field inline" ${f.human === false ? 'hidden' : ''} id="flPaceRow"><span>Typing speed</span>
+          <select id="flPace">${[['quick', 'Quick'], ['natural', 'Natural'], ['relaxed', 'Relaxed']].map((p) => `<option value="${p[0]}" ${(f.humanPace || 'natural') === p[0] ? 'selected' : ''}>${p[1]}</option>`).join('')}</select>
+        </label>
         <div class="wa-flow-steps">${f.steps.map((s, i) => renderStep(s, i, f.steps.length)).join('')}</div>
         ${f.steps.length < MAX_STEPS ? '<button class="wa-btn ghost sm" id="flAddStep">+ Step</button>' : ''}
         ${preview ? `<div class="wa-flow-preview"><b>First message</b><pre>${esc(preview)}</pre></div>` : ''}
@@ -95,6 +99,8 @@
       f.exact = box.querySelector('#flExact').checked;
       f.any = box.querySelector('#flAny').checked;
       f.cooldownMin = Number(box.querySelector('#flCd').value) || 0;
+      f.human = box.querySelector('#flHuman').checked;
+      f.humanPace = box.querySelector('#flPace').value || 'natural';
       box.querySelectorAll('[data-stext]').forEach((t) => { f.steps[Number(t.dataset.stext)].text = t.value; });
       box.querySelectorAll('[data-olabel]').forEach((i) => {
         const p = i.dataset.olabel.split(':').map(Number);
@@ -107,6 +113,7 @@
       });
     };
 
+    box.querySelector('#flHuman').onchange = (e) => { box.querySelector('#flPaceRow').hidden = !e.target.checked; };
     box.querySelectorAll('[data-back]').forEach((b) => { b.onclick = () => { editing = null; drawList(box); }; });
     box.querySelectorAll('[data-addopt]').forEach((b) => {
       b.onclick = () => { read(); f.steps[Number(b.dataset.addopt)].options.push({ label: '', go: 'next' }); drawEditor(box); };
@@ -130,7 +137,7 @@
       if (!f.name.trim()) return C.toast('Give the flow a name', 'err');
       if (!f.match.trim() && !f.any) return C.toast('Add a keyword, or turn on "any message"', 'err');
       if (!f.steps.some((s) => (s.text || '').trim() || s.options.length)) return C.toast('Write at least one step', 'err');
-      const clean = { id: f.id, name: f.name, enabled: f.enabled, match: f.match, exact: f.exact, any: f.any, cooldownMin: f.cooldownMin, steps: f.steps };
+      const clean = { id: f.id, name: f.name, enabled: f.enabled, match: f.match, exact: f.exact, any: f.any, cooldownMin: f.cooldownMin, human: f.human, humanPace: f.humanPace, steps: f.steps };
       const next = flows.filter((x) => x.id !== f.id).concat([clean]);
       const btn = box.querySelector('#flSave'); btn.disabled = true; btn.textContent = 'Saving...';
       try { await persist(next, 'Flow saved'); editing = null; drawList(box); }
@@ -146,7 +153,7 @@
         <div class="wa-flow-row ${f.enabled === false ? 'off' : ''}">
           <div class="wa-flow-info">
             <b>${esc(f.name)}</b>
-            <small>${f.any ? 'any message' : '&ldquo;' + esc(f.match) + '&rdquo;'}${f.exact ? ' (exact)' : ''} &middot; ${f.steps.length} step${f.steps.length === 1 ? '' : 's'}</small>
+            <small>${f.any ? 'any message' : '&ldquo;' + esc(f.match) + '&rdquo;'}${f.exact ? ' (exact)' : ''} &middot; ${f.steps.length} step${f.steps.length === 1 ? '' : 's'}${f.human === false ? '' : ' &middot; human-like'}</small>
           </div>
           <label class="wa-switch sm"><input type="checkbox" data-on="${esc(f.id)}" ${f.enabled === false ? '' : 'checked'}><i></i></label>
           <button class="wa-icon-btn" data-edit="${esc(f.id)}" title="Edit">&#9998;</button>

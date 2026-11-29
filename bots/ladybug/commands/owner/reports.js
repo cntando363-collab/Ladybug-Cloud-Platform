@@ -33,7 +33,7 @@ module.exports = {
   aliases: ['bugs', 'requests', 'inbox'],
   category: 'owner',
   description: 'Read bug reports and feature requests',
-  usage: '.reports [bug|feature|feedback] | .reports clear [kind]',
+  usage: '.reports [bug|feature|feedback|rating] | .reports clear [kind]',
   ownerOnly: true,
 
   async execute(sock, msg, args, extra) {
@@ -49,13 +49,15 @@ module.exports = {
         );
       }
 
-      const filter = ['bug', 'feature', 'feedback'].includes(first) ? first : '';
+      const filter = ['bug', 'feature', 'feedback', 'rating'].includes(first) ? first : '';
       const rows = reports.list({ kind: filter, limit: MAX_SHOW });
 
       let out = `${theme.header(filter ? filter + ' reports' : 'Report inbox')}\n`;
       out += `${theme.row(theme.ICON.bug, 'Bugs', String(counts.bug))}\n`;
       out += `${theme.row(theme.ICON.sparkle, 'Requests', String(counts.feature))}\n`;
       out += `${theme.row(theme.ICON.leaf, 'Feedback', String(counts.feedback))}\n`;
+      const stars = reports.ratingStats();
+      out += `${theme.row(theme.ICON.sparkle, 'Ratings', stars.count ? `${stars.average}/5 from ${stars.count}` : '0')}\n`;
 
       if (!rows.length) {
         out += `${theme.divider()}\n`;

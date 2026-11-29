@@ -136,7 +136,35 @@ Aliases: `.suggest` `.idea` `.request` `.featurerequest` `.wish` — references 
 .feedback the new img command is fast
 ```
 
-Aliases: `.rate` `.review` — references are tagged `FBK-…`.
+Alias: `.review` — references are tagged `FBK-…`. (`.rate` is now its own command, below.)
+
+## ⭐ `.rate` — rate us from 1 to 5 stars
+
+```
+.rate 5
+.rate 4 fast replies, but the menu is long
+.rate ⭐⭐⭐⭐⭐ love it
+.rate great bot 5
+```
+
+Aliases: `.rateus` `.rating` `.stars`
+
+What happens when someone rates:
+
+1. The rating is stored as kind `rating` with a reference `RTG-…`, in the bot's `reports.json` and in the
+   owner's platform inbox, and shows up in the web console Activity feed as *Rating 4/5*.
+2. The owner gets a WhatsApp message straight away (`New rating RTG-…`, stars, who, where, comment), so a
+   1-star rating is seen the minute it happens.
+3. The bot **answers the person automatically**, based on the score. 5 stars: thanks. 4 stars: thanks plus
+   "tell me what would make it a 5". 3 stars: asks what to change. 1-2 stars: apologises and points to
+   `.feedback` / `.bug` so the owner can follow up.
+4. The reply shows the running average, e.g. `3.5/5 from 2`.
+
+Optional: set `LADYBUG_REVIEW_URL` on the bot (a Google Maps / Facebook / Trustpilot review link) and 4-5 star
+raters are also invited to leave a public review. Low scores never get the link.
+
+`.rate` with no score explains how it works and shows the current average. One person can rate once
+every 30 seconds. The owner reads results with `.reports rating`; the inbox header also shows the average.
 
 ## 📥 `.reports` — the owner's inbox (owner only)
 
@@ -144,6 +172,7 @@ Aliases: `.rate` `.review` — references are tagged `FBK-…`.
 .reports                 # everything, newest first
 .reports bug             # only bugs
 .reports feature         # only requests
+.reports rating          # only star ratings
 .reports clear           # empty the inbox
 .reports clear bug       # empty one kind
 ```

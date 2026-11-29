@@ -115,11 +115,22 @@
   var deferred = null;
   var btn = null;
 
+  var inNativeApp = /LadybugCloudApp/.test(navigator.userAgent);
+  var onAndroid = /Android/i.test(navigator.userAgent);
+
   function makeButton() {
-    if (btn || isStandalone()) return;
+    // Never offer the web install inside the Android app; on Android browsers offer the real app instead.
+    if (btn || isStandalone() || inNativeApp) return;
     btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'pwa-install';
+    if (onAndroid) {
+      btn.textContent = '\ud83e\udd16 Get the Android app';
+      btn.setAttribute('aria-label', 'Download the Ladybug Cloud Android app');
+      btn.onclick = function () { location.href = '/download/android'; };
+      document.body.appendChild(btn);
+      return;
+    }
     btn.textContent = '\ud83d\udcf2 Install app';
     btn.setAttribute('aria-label', 'Install Ladybug Cloud as an app');
     btn.onclick = function () {
@@ -136,6 +147,7 @@
 
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault();
+    if (inNativeApp) return;
     deferred = e;
     makeButton();
   });

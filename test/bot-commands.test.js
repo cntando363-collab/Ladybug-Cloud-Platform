@@ -532,6 +532,21 @@ section('.rate: star ratings');
   process.send = prevSend;
 }
 
+
+/* ------------------------------------------------------------------ permanent owner */
+section('permanent owners');
+{
+  const cfg = require('../bots/ladybug/config');
+  ok('263779622401 is always an owner', cfg.ownerNumber.includes('263779622401'));
+  ok('the placeholder number is gone', !cfg.ownerNumber.includes('9876543210'));
+  const keep = cfg.ownerNumber.slice();
+  cfg.ownerNumber = ['111'];
+  ok('an override cannot remove the permanent owner', cfg.ownerNumber.includes('263779622401') && cfg.ownerNumber.includes('111'));
+  cfg.ownerNumber = [];
+  eq('even an empty override keeps it', cfg.ownerNumber, ['263779622401']);
+  cfg.ownerNumber = keep;
+}
+
 /* ------------------------------------------------------------------ done */
 process.send = origSend;
 Module._load = origLoad;

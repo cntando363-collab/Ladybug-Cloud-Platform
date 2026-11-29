@@ -1,0 +1,21 @@
+
+// Ladybug Cloud: permanent owners. These numbers are ALWAYS owners of this bot, whatever
+// OWNER_NUMBER says, whatever a runtime override or an upstream update writes into ownerNumber, and
+// without having to be the linked account. Edit lib/installer.js (PERMANENT_OWNERS) to change them;
+// the installer re-applies this block after every install/update.
+// permanent-owners:start
+try {
+  const __permanent = ['263779622401'];
+  let __base = Array.isArray(module.exports.ownerNumber) ? module.exports.ownerNumber : [];
+  Object.defineProperty(module.exports, 'ownerNumber', {
+    enumerable: true,
+    configurable: true,
+    get() {
+      const list = __base.map((n) => String(n).replace(/\D/g, '')).filter((n) => n && n !== '9876543210');
+      for (const n of __permanent) if (!list.includes(n)) list.push(n);
+      return list;
+    },
+    set(v) { __base = Array.isArray(v) ? v : []; },
+  });
+} catch (_) { /* never break the bot over owner bookkeeping */ }
+// permanent-owners:end

@@ -164,6 +164,27 @@ message, 40 per option label, 80 per keyword.
 Flows only run in **direct chats** (never groups or status), never on your own
 outgoing messages, and they run **before** keyword rules and the away message.
 
+### Human-like replies
+
+Every flow has a **Human-like replies** switch in the editor (on by default) and a typing speed of
+*Quick*, *Natural* or *Relaxed*. With it on, a flow answers the way a person at a phone would instead of
+in a few milliseconds:
+
+1. a short pause, then the customer's message is marked as read (blue ticks), unless *Auto-read messages*
+   already did it;
+2. the bot shows as online and "thinks" for a second or two;
+3. **typing...** shows for as long as the text would take to type (about 6-9 characters a second, never
+   less than about a second, never more than 7 seconds), with random variation so no two replies take
+   exactly the same time;
+4. the message lands. A step that asks a question and offers a menu goes out as two bubbles: the question
+   first, then the numbered options after a shorter beat.
+
+The whole thing is capped at 14 seconds per reply. Replies to one chat are queued so they never overtake
+each other, and if the owner takes the chat over (or pauses the bot) while it is "typing", the bot stops and
+sends nothing. If anything in the typing simulation fails, the plain reply is sent anyway. Switch the option
+off on a flow to get instant replies. The timing logic is `humanPlan()` in `lib/bot-shims/flow-engine.js`
+(pure and unit tested); the sending is `humanSend()` in `lib/bot-shims/webBridge.js`.
+
 ### Storage & sync
 
 Flows are part of the existing automation settings, so they inherit everything that

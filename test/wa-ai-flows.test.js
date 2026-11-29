@@ -120,6 +120,44 @@ section('flow-engine: rendering and stepping');
   eq('render of nothing is empty', flow.render(null), '');
 }
 
+
+/* ---------------------------------------------------------------- humanoid replies */
+section('flow-engine: human-like replies');
+{
+  const [f0] = flow.normalize([{ name: 'a', match: 'hi', steps: [{ text: 'Hello' }] }]);
+  eq('human replies are on by default', f0.human, true);
+  eq('default pace is natural', f0.humanPace, 'natural');
+  const [f1] = flow.normalize([{ name: 'b', match: 'hi', human: false, humanPace: 'relaxed', steps: [{ text: 'Hello' }] }]);
+  eq('the owner can switch it off', f1.human, false);
+  eq('a pace is kept', f1.humanPace, 'relaxed');
+  const [f2] = flow.normalize([{ name: 'c', match: 'hi', humanPace: 'warp', steps: [{ text: 'Hello' }] }]);
+  eq('an unknown pace falls back', f2.humanPace, 'natural');
+
+  const step = { text: 'What do you need?', options: [{ label: 'Prices', go: 'end' }, { label: 'Support', go: 'end' }] };
+  eq('a question and a menu are two bubbles', flow.renderParts(step), ['What do you need?', '1) Prices\n2) Support']);
+  eq('the bubbles join back into render()', flow.renderParts(step).join('\n\n'), flow.render(step));
+  eq('plain text is one bubble', flow.renderParts({ text: 'Hi', options: [] }), ['Hi']);
+  eq('a menu with no text is one bubble', flow.renderParts({ text: '', options: [{ label: 'A', go: 'end' }] }), ['1) A']);
+
+  const mid = () => 0.5;
+  const p = flow.humanPlan('Hello there, how can I help you today?', { pace: 'natural', first: true }, mid);
+  ok('there is a reading pause on the first bubble', p.readMs > 0);
+  ok('typing takes a believable time', p.typeMs >= 900 && p.typeMs <= 7000, String(p.typeMs));
+  eq('the total adds up', p.totalMs, p.readMs + p.thinkMs + p.typeMs + p.gapMs);
+  const later = flow.humanPlan('1) Prices', { first: false }, mid);
+  eq('a follow-up bubble is not "read" again', later.readMs, 0);
+  ok('and thinks for less time', later.thinkMs < p.thinkMs);
+  const long = 'x'.repeat(500);
+  ok('typing time grows with the text', flow.humanPlan(long, {}, mid).typeMs > flow.humanPlan('hi', {}, mid).typeMs);
+  ok('but never past the cap', flow.humanPlan(long, { pace: 'relaxed' }, () => 1).totalMs <= flow.HUMAN_MAX_TOTAL_MS);
+  ok('quick is faster than relaxed', flow.humanPlan('How can I help?', { pace: 'quick' }, mid).totalMs < flow.humanPlan('How can I help?', { pace: 'relaxed' }, mid).totalMs);
+  ok('timing is not robotic: two rolls differ', flow.humanPlan('How can I help?', {}, () => 0.1).totalMs !== flow.humanPlan('How can I help?', {}, () => 0.9).totalMs);
+
+  const fl = flow.normalize([{ name: 'm', match: 'menu', steps: [{ text: 'Pick', options: [{ label: 'One', go: 1 }] }, { text: 'Done' }] }])[0];
+  const adv = flow.advance(fl, flow.start(fl), '1');
+  eq('advance returns the parts too', adv.parts, ['Done']);
+}
+
 /* ---------------------------------------------------------------- wa-book storage */
 section('wa-book: flows are stored with automation');
 {

@@ -214,7 +214,7 @@ ok('feedback ids are tagged FBK', /^FBK-/.test(three.id), three.id);
 
 eq('newest first', reports.list({ limit: 3 })[0].id, three.id);
 eq('filtering by kind works', reports.list({ kind: 'bug' }).length, 1);
-eq('counts add up', reports.counts(), { bug: 1, feature: 1, feedback: 1, total: 3 });
+eq('counts add up', reports.counts(), { bug: 1, feature: 1, feedback: 1, rating: 0, total: 3 });
 eq('an unknown kind becomes a bug', reports.add({ kind: 'nonsense', text: 'x' }).kind, 'bug');
 throws('an empty report is refused', () => reports.add({ kind: 'bug', text: '   ' }), 'needs some words');
 eq('control characters are stripped', reports.add({ kind: 'bug', text: 'a\u0000b' }).text, 'a b');
@@ -468,6 +468,69 @@ behaviour = () => { const e = new Error('Request failed'); e.response = { status
 h = harness();
 await wikiCmd.execute(h.sock, MSG, ['zzzznotathing'], h.extra);
 ok('a missing page is explained', h.replies[0].includes('Nothing on Wikipedia'));
+
+
+/* ------------------------------------------------------------------ .rate */
+section('.rate: star ratings');
+{
+  const rateCmd = require('../bots/ladybug/commands/general/rate');
+  eq('.rate is a command', rateCmd.name, 'rate');
+  ok('.rate is no longer a .feedback alias', !byName.feedback.aliases.includes('rate'));
+  eq('"5" is five stars', rateCmd.parse(['5']), { stars: 5, comment: '' });
+  eq('score then comment', rateCmd.parse(['4', 'fast', 'replies']), { stars: 4, comment: 'fast replies' });
+  eq('"3/5" works', rateCmd.parse(['3/5', 'ok']), { stars: 3, comment: 'ok' });
+  eq('"4 stars" works', rateCmd.parse(['4', 'stars', 'nice']), { stars: 4, comment: 'nice' });
+  eq('star emoji are counted', rateCmd.parse(['\u2b50\u2b50\u2b50', 'ok']).stars, 3);
+  eq('a word works', rateCmd.parse(['five']).stars, 5);
+  eq('score at the end works', rateCmd.parse(['great', 'bot', '5']), { stars: 5, comment: 'great bot' });
+  eq('6 is not a rating', rateCmd.parse(['6']).stars, 0);
+  eq('0 is not a rating', rateCmd.parse(['0']).stars, 0);
+  eq('words only: no stars, comment kept', rateCmd.parse(['nice', 'bot']), { stars: 0, comment: 'nice bot' });
+  eq('star row', rateCmd.starRow(4), '\u2605\u2605\u2605\u2605\u2606');
+  ok('5 stars: thanks', /thank you/i.test(rateCmd.autoReply(5, 'Tendai Moyo', '')));
+  ok('first name only', rateCmd.autoReply(5, 'Tendai Moyo', '').includes('Tendai!') && !rateCmd.autoReply(5, 'Tendai Moyo', '').includes('Moyo'));
+  ok('5 stars: review link is offered when set', rateCmd.autoReply(5, '', 'https://g.page/r/x').includes('https://g.page/r/x'));
+  ok('5 stars: no link when unset', !/https?:/.test(rateCmd.autoReply(5, '', '')));
+  ok('2 stars: apologises and asks what went wrong', /sorry/i.test(rateCmd.autoReply(2, '', 'https://g.page/r/x')) && !rateCmd.autoReply(2, '', 'https://g.page/r/x').includes('g.page'));
+
+  const before = reports.counts().rating;
+  const ipc2 = [];
+  const prevSend = process.send;
+  process.send = (m) => ipc2.push(m);
+  let h2 = harness();
+  await rateCmd.execute(h2.sock, MSG, [], h2.extra);
+  eq('.rate alone stores nothing', reports.counts().rating, before);
+  ok('.rate alone explains itself', /1 to 5/.test(h2.replies[0]));
+
+  h2 = harness();
+  await rateCmd.execute(h2.sock, MSG, ['5', 'love', 'it'], h2.extra);
+  const row = reports.list({ kind: 'rating', limit: 1 })[0];
+  eq('the rating is stored', reports.counts().rating, before + 1);
+  eq('with its stars', row.stars, 5);
+  ok('tagged RTG', /^RTG-/.test(row.id), row.id);
+  ok('the comment is kept', row.text.includes('love it'));
+  eq('the platform is told', ipc2[0] && ipc2[0].kind, 'rating');
+  eq('with the stars', ipc2[0] && ipc2[0].stars, 5);
+  ok('the bot answers the person', /thank you/i.test(h2.replies[0]));
+  ok('the reply quotes the reference', h2.replies[0].includes(row.id));
+  ok('the owner is told in WhatsApp', h2.sent.some((x) => /New rating/.test(x.payload.text)));
+
+  h2 = harness();
+  await rateCmd.execute(h2.sock, MSG, ['1'], h2.extra);
+  eq('a second rating straight away is throttled', reports.counts().rating, before + 1);
+
+  h2 = harness({ sender: '263771000009@s.whatsapp.net' });
+  await rateCmd.execute(h2.sock, MSG, ['2', 'slow'], h2.extra);
+  ok('a different person can rate', reports.counts().rating === before + 2);
+  ok('a low score gets the apology', /sorry/i.test(h2.replies[0]));
+
+  const st = reports.ratingStats();
+  eq('stats: count', st.count, 2);
+  eq('stats: average', st.average, 3.5);
+  eq('stats: spread', [st.spread[2], st.spread[5]], [1, 1]);
+  throws('a rating needs stars', () => reports.add({ kind: 'rating', text: 'nice' }), '1 to 5');
+  process.send = prevSend;
+}
 
 /* ------------------------------------------------------------------ done */
 process.send = origSend;

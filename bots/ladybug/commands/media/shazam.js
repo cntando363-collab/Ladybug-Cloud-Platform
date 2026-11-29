@@ -120,8 +120,25 @@ function errorText(res) {
   return detail ? String(detail).slice(0, 200) : `Shazam service error (HTTP ${res.status}).`;
 }
 
-/** Normalise the response. Accepts the raw Shazam shape or a wrapped one. */
+/** Normalise the response. Handles the Ladybug API shape, plus raw/wrapped Shazam shapes as a fallback. */
 function parseResult(data) {
+  // Ladybug API shape: { success, matched, title, artist, album, label, released, genre, cover, shazam_url, apple_music, spotify }
+  if (data && typeof data === 'object' && data.matched === false) return null;
+  if (data && data.title && data.artist) {
+    const spot = data.spotify || data.spotify_url || '';
+    return {
+      title: data.title,
+      artist: data.artist,
+      album: data.album || '',
+      label: data.label || '',
+      released: data.released || '',
+      genre: data.genre || '',
+      cover: data.cover || '',
+      link: data.shazam_url || '',
+      spotify: /^https?:/.test(spot) ? spot : '',
+      appleMusic: /^https?:\/\/music\.apple\.com/.test(data.apple_music || '') ? data.apple_music : '',
+    };
+  }
   const root = data?.result || data?.data || data || {};
   const track = root.track || root.result?.track || (root.title ? root : null);
   if (!track || !(track.title || track.name)) return null;
@@ -193,10 +210,10 @@ module.exports = {
         const d = res.data || {};
         let text = `${theme.header('Shazam Status')}\n`;
         text += `${theme.row(theme.ICON.net, 'API', API_URL.replace(/^https?:\/\//, ''))}\n`;
-        for (const [k, v] of Object.entries(d)) {
-          if (v === null || typeof v === 'object') continue;
-          text += `${theme.row(theme.ICON.tag, k, String(v))}\n`;
-        }
+        text += `${theme.row(theme.ICON.ok, 'Enabled', d.enabled && d.configured ? 'yes' : 'no')}\n`;
+        if (d.usable !== undefined) text += `${theme.row(theme.ICON.bolt, 'Usable keys', `${d.usable}/${d.keys ?? d.usable}`)}\n`;
+        if (d.max_mb) text += `${theme.row(theme.ICON.disk, 'Max audio', `${d.max_mb} MB`)}\n`;
+        if (d.max_video_mb) text += `${theme.row(theme.ICON.disk, 'Max video', `${d.max_video_mb} MB`)}\n`;
         text += theme.footer();
         return reply(text);
       }

@@ -38,6 +38,7 @@ const devices = require('./lib/devices');
 const compression = require('compression');
 const storage = require('./lib/storage');
 const activity = require('./lib/activity');
+const appsuite = require('./lib/appsuite');
 const siteSearch = require('./lib/site-search');
 const team = require('./lib/team');
 const mailer = require('./lib/mailer');
@@ -1708,6 +1709,26 @@ app.post('/api/bots/:id/web/clear', requireAuth, ownWeb('clearChat'));
 app.get('/api/bots/:id/web/radar', requireAuth, ownWeb('radar'));
 app.get('/api/bots/:id/web/info', requireAuth, (req, res) => { const b = ownBot(req, res); if (b) webconsole.info(b, req, res); });
 app.get('/api/bots/:id/web/stream', requireAuth, (req, res) => { const b = ownBot(req, res); if (b) webconsole.stream(b, req, res, req.user.id); });
+
+// ---------------------------------------------------------------- installed-app command center
+// One cheap, pollable call for the installed app: fleet health, things that need attention,
+// plan meters and the unread count. /api/app/ping is a tiny no-auth latency probe.
+app.get('/api/app/overview', requireAuth, (req, res) => {
+  const list = team.botsForUser(req.user).map((b) => botView(b, req.user));
+  let usageView = null;
+  try { usageView = usage.view(req.user); } catch (e) { /* meters are optional */ }
+  let billingView = null;
+  try { billingView = billing.summary(req.user); } catch (e) { /* optional */ }
+  let unseen = 0;
+  try { unseen = activity.unseen(req.user.id); } catch (e) { /* optional */ }
+  res.set('Cache-Control', 'no-store');
+  res.json(appsuite.buildOverview({ bots: list, unseen, usage: usageView, billing: billingView }));
+});
+
+app.get('/api/app/ping', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ ok: true, t: Date.now() });
+});
 
 // ---------------------------------------------------------------- bulk bot actions
 // One click to start / stop / restart several bots. Each bot is still checked on

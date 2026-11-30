@@ -25,3 +25,8 @@ site in full app mode, so site updates reach the app without a new APK.
 - The attachment picker offers the camera (photo/video) as well as files; voice notes use the mic.
 - Swiping the app away from Recents stops it. Notifications with the app fully closed need
   FCM push, which is not wired up yet.
+
+## App Plus (no new APK needed)
+Command Center, smart alerts, PIN / fingerprint lock, AMOLED theme, gestures and diagnostics ship
+with the site. See `APP_PLUS.md`. The APK in this repo is compiled (no Java source is checked in),
+so native-only work such as FCM push needs the original Android project.

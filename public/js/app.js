@@ -257,7 +257,15 @@ const routes = {
   '/mail': renderMail,
   '/verify': renderVerify,
   '/reset': renderReset,
+  '/feedback': renderFeedback,
 };
+
+// Business profile, feature requests and app rating live in lb-hub.js.
+function renderFeedback() {
+  if (!state.user) { location.hash = '#/login'; return; }
+  if (window.LBHUB) return window.LBHUB.render();
+  $('#view').innerHTML = '<div class="app"><div class="wrap"><div class="empty">Loading…</div></div></div>';
+}
 
 // Plan, usage and invoice screens live in wa-plans.js so this file stays readable.
 async function renderPlans() {
@@ -308,6 +316,7 @@ function renderNav() {
       <a href="#/storage" class="nav-link hide-sm">Storage</a>
       <a href="#/pay" class="nav-link hide-sm">Pay</a>
       <a href="#/support" class="nav-link hide-sm">Contact admin</a>
+      <a href="#/feedback" class="nav-link hide-sm">Feedback</a>
       <a href="#/settings" class="nav-link hide-sm">Settings</a>
       <a href="#/developers" class="nav-link hide-sm">Developers</a>
       <a href="#/status" class="nav-link hide-sm">Status</a>
@@ -2359,38 +2368,50 @@ async function renderWebConsole() {
   }
   await loadChats();
 
-  // Deep link from the installed app's "All features" sheet: #/web?bot=<id>&tool=<name>
-  // opens that console tool straight away. The tool is stripped from the hash first so a
-  // reload (or going back) does not pop the panel open again.
+  // Every console tool in one map. It serves the deep link from the "All features" sheet
+  // (#/web?bot=<id>&tool=<name>) and the in-console Features sheet (wa-features.js), so a
+  // tool listed in either place always opens the same thing.
+  const needChat = (fn) => (S.jid ? fn(S.jid) : (window.WACON ? WACON.open() : null));
+  const click = (sel) => { const b = $(sel); if (b) b.click(); };
+  const TOOL = {
+    digest: () => window.WADIG && WADIG.open(),
+    notes: () => window.WACRM && WACRM.open(),
+    translate: () => window.WATR && WATR.open(),
+    radar: () => window.WRADAR && WRADAR.open(),
+    deleted: () => window.WAPRO && WAPRO.openDeleted(),
+    analytics: () => window.WAPRO && WAPRO.openAnalytics(),
+    broadcast: () => window.WAPRO && WAPRO.openBroadcast(),
+    labels: () => window.WALBL && WALBL.manage(),
+    gallery: () => window.WAGAL && needChat((j) => WAGAL.open(j)),
+    contacts: () => window.WACON && WACON.open(),
+    groups: () => window.WAGRP && WAGRP.openCreate(),
+    stories: () => window.WASTAT && WASTAT.open(),
+    channels: () => window.WACHAN && WACHAN.open(),
+    auto: () => window.WAAUTO && WAAUTO.open(),
+    ai: () => window.WAAI && WAAI.open(),
+    flows: () => window.WAFLOW && WAFLOW.open(),
+    brain: () => window.WABRAIN && WABRAIN.open(),
+    pause: () => window.WAPAUSE && WAPAUSE.open(),
+    ratings: () => window.WARATE && WARATE.open(),
+    appearance: () => window.WAX && WAX.openAppearance(),
+    accounts: () => window.WAACC && WAACC.open(),
+    snippets: () => window.LBSNIPS && LBSNIPS.manage(),
+    commands: () => window.LBCMDS && LBCMDS.open(bot),
+    newchat: () => click('#waNew'),
+    starred: () => click('#waStarBtn'),
+    profile: () => click('#waProfBtn'),
+    theme: () => click('#waTheme'),
+  };
+  window.__lbWaTools = TOOL;
+  if (window.WAFEAT) { try { WAFEAT.init({ S, bot, TOOL, $, esc, toast }); } catch (e) { console.error('[wa-features]', e); } }
+
+  // Deep link from the installed app's "All features" sheet: the tool is stripped from the
+  // hash first so a reload (or going back) does not pop the panel open again.
   {
     const m = /[?&]tool=([^&]+)/.exec(location.hash);
     if (m) {
       const tool = decodeURIComponent(m[1]);
       try { history.replaceState(null, '', location.pathname + location.search + '#/web?bot=' + encodeURIComponent(bot.id)); } catch (e) { /* ignore */ }
-      const needChat = (fn) => (S.jid ? fn(S.jid) : (window.WACON ? WACON.open() : null));
-      const TOOL = {
-        digest: () => window.WADIG && WADIG.open(),
-        notes: () => window.WACRM && WACRM.open(),
-        translate: () => window.WATR && WATR.open(),
-        radar: () => window.WRADAR && WRADAR.open(),
-        deleted: () => window.WAPRO && WAPRO.openDeleted(),
-        analytics: () => window.WAPRO && WAPRO.openAnalytics(),
-        broadcast: () => window.WAPRO && WAPRO.openBroadcast(),
-        labels: () => window.WALBL && WALBL.manage(),
-        gallery: () => window.WAGAL && needChat((j) => WAGAL.open(j)),
-        contacts: () => window.WACON && WACON.open(),
-        groups: () => window.WAGRP && WAGRP.openCreate(),
-        stories: () => window.WASTAT && WASTAT.open(),
-        channels: () => window.WACHAN && WACHAN.open(),
-        auto: () => window.WAAUTO && WAAUTO.open(),
-        ai: () => window.WAAI && WAAI.open(),
-        flows: () => window.WAFLOW && WAFLOW.open(),
-        brain: () => window.WABRAIN && WABRAIN.open(),
-        pause: () => window.WAPAUSE && WAPAUSE.open(),
-        ratings: () => window.WARATE && WARATE.open(),
-        appearance: () => window.WAX && WAX.openAppearance(),
-        accounts: () => window.WAACC && WAACC.open(),
-      };
       setTimeout(() => {
         const fn = TOOL[tool];
         if (!fn) { toast('That tool is not available on this build.', 'err'); return; }
@@ -3259,38 +3280,77 @@ async function renderStatus() {
 }
 
 /* ---------------------------------------------------------------- admin */
+/* The admin panel is organised in five sections, each with its own sub-tabs, so it stays
+   readable on a phone: pick a section, then a tab. Badges show what needs attention. */
+const ADMIN_GROUPS = [
+  { id: 'overview', icon: '📊', label: 'Overview', tabs: [['overview', 'Dashboard']] },
+  { id: 'people', icon: '👥', label: 'People', tabs: [['users', 'Users'], ['profiles', 'Business profiles'], ['inbox', 'Inbox'], ['referrals', 'Referrals']] },
+  { id: 'bots', icon: '🤖', label: 'Bots', tabs: [['bots', 'All bots'], ['installer', 'Bot installer']] },
+  { id: 'money', icon: '💳', label: 'Money', tabs: [['payments', 'Payments']] },
+  { id: 'feedback', icon: '💡', label: 'Feedback', tabs: [['features', 'Feature requests'], ['ratings', 'App ratings']] },
+];
+
+function adminBadge(tab) {
+  const n = tab === 'inbox' ? state.adminUnread : tab === 'payments' ? state.pendingPayments : tab === 'features' ? state.adminNewFeatures : 0;
+  return n ? ` <span class="msg-n">${n}</span>` : '';
+}
+
+function adminGroupOf(tab) {
+  return ADMIN_GROUPS.find((g) => g.tabs.some((t) => t[0] === tab)) || ADMIN_GROUPS[0];
+}
+
 async function renderAdmin() {
   if (!state.user) return (location.hash = '#/login');
   if (!state.user.isAdmin) return (location.hash = '#/dashboard');
+  if (!adminGroupOf(state.adminTab).tabs.some((t) => t[0] === state.adminTab)) state.adminTab = 'overview';
 
   $('#view').innerHTML = `
   <div class="app">
     <div class="wrap">
       <div class="app-head">
-        <div><h1>Admin Panel</h1><p>Manage users, bots and the bot codebase.</p></div>
+        <div><h1>Admin Panel</h1><p>Users, bots, money and feedback, organised in one place.</p></div>
         <span class="badge badge-running">Admin</span>
       </div>
-      <div class="tabs">
-        <button class="tab" data-tab="overview">Overview</button>
-        <button class="tab" data-tab="users">Users</button>
-        <button class="tab" data-tab="bots">All Bots</button>
-        <button class="tab" data-tab="inbox">Inbox${state.adminUnread ? ` <span class="msg-n">${state.adminUnread}</span>` : ''}</button>
-        <button class="tab" data-tab="referrals">Referrals</button>
-        <button class="tab" data-tab="payments">Payments${state.pendingPayments ? ` <span class="msg-n">${state.pendingPayments}</span>` : ''}</button>
-        <button class="tab" data-tab="installer">Bot Installer</button>
-      </div>
+      <nav class="adm-groups" id="admGroups" aria-label="Admin sections"></nav>
+      <div class="tabs adm-tabs" id="admTabs"></div>
       <div id="adminBody"></div>
     </div>
   </div>`;
-
-  $$('.tab').forEach((t) => {
-    t.onclick = () => { state.adminTab = t.dataset.tab; adminTabs(); };
-  });
+  paintAdminNav();
   adminTabs();
+  // Pull the badge counts for tabs that are not loaded yet.
+  api('/api/admin/hub').then((h) => {
+    state.adminNewFeatures = h.features.filter((f) => f.status === 'new').length;
+    if ($('#admGroups')) paintAdminNav();
+    const strip = $('.adm-attn');
+    if (strip && window.adminAttention) {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = window.adminAttention();
+      strip.replaceWith(tmp.firstChild);
+      $$('.adm-attn-item').forEach((b) => { b.onclick = () => { state.adminTab = b.dataset.goto; paintAdminNav(); adminTabs(); }; });
+    }
+  }).catch(() => {});
+}
+
+function paintAdminNav() {
+  const cur = adminGroupOf(state.adminTab);
+  $('#admGroups').innerHTML = ADMIN_GROUPS.map((g) => {
+    const badge = g.tabs.reduce((n, t) => n + (t[0] === 'inbox' ? state.adminUnread || 0 : t[0] === 'payments' ? state.pendingPayments || 0 : t[0] === 'features' ? state.adminNewFeatures || 0 : 0), 0);
+    return `<button class="adm-group${g.id === cur.id ? ' on' : ''}" data-g="${g.id}"><i>${g.icon}</i><span>${g.label}</span>${badge ? `<em>${badge}</em>` : ''}</button>`;
+  }).join('');
+  $('#admTabs').innerHTML = cur.tabs.length > 1
+    ? cur.tabs.map((t) => `<button class="tab${t[0] === state.adminTab ? ' active' : ''}" data-tab="${t[0]}">${t[1]}${adminBadge(t[0])}</button>`).join('')
+    : '';
+  $('#admTabs').hidden = cur.tabs.length < 2;
+  $$('.adm-group').forEach((b) => {
+    b.onclick = () => { state.adminTab = ADMIN_GROUPS.find((g) => g.id === b.dataset.g).tabs[0][0]; paintAdminNav(); adminTabs(); };
+  });
+  $$('#admTabs .tab').forEach((t) => {
+    t.onclick = () => { state.adminTab = t.dataset.tab; paintAdminNav(); adminTabs(); };
+  });
 }
 
 function adminTabs() {
-  $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.tab === state.adminTab));
   const body = $('#adminBody');
   if (state.adminTab === 'overview') adminOverview(body);
   if (state.adminTab === 'users') adminUsers(body);
@@ -3299,13 +3359,19 @@ function adminTabs() {
   if (state.adminTab === 'referrals') adminReferrals(body);
   if (state.adminTab === 'payments') adminPayments(body);
   if (state.adminTab === 'installer') adminInstaller(body);
+  if (state.adminTab === 'profiles') adminProfiles(body);
+  if (state.adminTab === 'features') adminFeatures(body);
+  if (state.adminTab === 'ratings') adminRatings(body);
 }
 
 async function adminOverview(el) {
   el.innerHTML = '<div class="empty">Loading...</div>';
   try {
     const s = await api('/api/admin/stats');
-    el.innerHTML = `
+    if (window.adminAttention && state.adminNewFeatures == null) {
+      api('/api/admin/hub').then((h) => { state.adminNewFeatures = h.features.filter((f) => f.status === 'new').length; }).catch(() => {});
+    }
+    el.innerHTML = (window.adminAttention ? window.adminAttention() : '') + `
       <div class="stats-row">
         <div class="stat"><div class="k">Users</div><div class="v">${s.users}</div></div>
         <div class="stat"><div class="k">Bots</div><div class="v">${s.bots}</div></div>
@@ -3318,6 +3384,9 @@ async function adminOverview(el) {
         <div class="card"><h3>Database backup</h3><p>${!s.backup.enabled ? 'Not configured<br/><span style="font-size:12px">Set MONGODB_URI on the server to keep data across redeploys.</span>' : s.backup.ready ? `<span style="color:var(--ok)">Connected to MongoDB</span><br/>Last backup: ${s.backup.lastPushAt ? timeAgo(s.backup.lastPushAt) : 'pending'}${s.backup.restored ? `<br/>Restored on boot: ${s.backup.restored.users} users, ${s.backup.restored.bots} bots` : ''}` : `Not connected<br/><span style="font-size:12px;color:#ff8095">${esc(s.backup.lastError || '')}</span>`}</p></div>
         <div class="card"><h3>Bot Code</h3><p>${s.installed ? 'Installed' : 'Not installed'}<br/>Admins: ${s.admins}</p></div>
       </div>`;
+    el.querySelectorAll('[data-goto]').forEach((b) => {
+      b.onclick = () => { state.adminTab = b.dataset.goto; paintAdminNav(); adminTabs(); };
+    });
   } catch (e) {
     el.innerHTML = `<div class="alert alert-error show">${esc(e.message)}</div>`;
   }

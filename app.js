@@ -25,6 +25,7 @@ const billing = require('./lib/billing');
 const plans = require('./lib/plans');
 const usage = require('./lib/usage');
 const snippets = require('./lib/snippets');
+const hub = require('./lib/hub');
 const customCommands = require('./lib/customcommands');
 const payments = require('./lib/payments');
 const mongoSync = require('./lib/mongo-sync');
@@ -703,6 +704,61 @@ app.post('/api/billing/plan', requireAuth, (req, res) => {
     plan,
     message: `${plan.name} is $${plan.usd}/month. Submit the payment on the Pay page and it switches on as soon as we confirm it.`,
   });
+});
+
+// ---------------------------------------------------------------- hub: business profile, feature requests, app rating
+app.get('/api/hub/meta', requireAuth, (req, res) => res.json(hub.meta()));
+
+app.get('/api/hub/profile', requireAuth, (req, res) => res.json(hub.profileSummary(req.user.id)));
+app.put('/api/hub/profile', requireAuth, (req, res) => {
+  const r = hub.setProfile(req.user.id, req.body);
+  if (r.error) return res.status(400).json({ error: r.error });
+  activity.log(req.user.id, { type: 'account', title: 'Business profile saved', detail: 'You told us what you use Ladybug for.' });
+  res.json({ ok: true, ...hub.profileSummary(req.user.id) });
+});
+app.post('/api/hub/profile/skip', requireAuth, (req, res) => { hub.skipProfile(req.user.id); res.json({ ok: true }); });
+
+app.get('/api/hub/rating', requireAuth, (req, res) => {
+  const r = hub.getRating(req.user.id);
+  res.json({ rating: r && r.stars ? r : null, snoozedAt: r && !r.stars ? r.snoozedAt || null : null, stats: hub.ratingStats() });
+});
+app.put('/api/hub/rating', requireAuth, (req, res) => {
+  const r = hub.rate(req.user.id, req.body);
+  if (r.error) return res.status(400).json({ error: r.error });
+  activity.log(req.user.id, { type: 'account', title: `You rated Ladybug ${r.rating.stars}/5`, detail: r.rating.comment || 'Thanks for the feedback.' });
+  res.json({ ok: true, rating: r.rating, stats: hub.ratingStats() });
+});
+app.post('/api/hub/rating/snooze', requireAuth, (req, res) => { hub.snoozeRating(req.user.id); res.json({ ok: true }); });
+
+app.get('/api/hub/features', requireAuth, (req, res) => {
+  const q = req.query || {};
+  res.json({ features: hub.listFeatures(req.user.id, { status: q.status, category: q.category, mine: q.mine === '1', sort: q.sort }) });
+});
+app.post('/api/hub/features', requireAuth, (req, res) => {
+  const r = hub.createFeature(req.user.id, req.body);
+  if (r.error) return res.status(r.code || 400).json({ error: r.error, duplicateId: r.duplicateId });
+  activity.log(req.user.id, { type: 'account', title: 'Feature request sent', detail: r.feature.title });
+  res.json({ ok: true, feature: r.feature });
+});
+app.post('/api/hub/features/:id/vote', requireAuth, (req, res) => {
+  const r = hub.toggleVote(req.user.id, req.params.id);
+  if (r.error) return res.status(r.code || 400).json({ error: r.error });
+  res.json({ ok: true, feature: r.feature });
+});
+app.delete('/api/hub/features/:id', requireAuth, (req, res) => {
+  const r = hub.removeFeature(req.user.id, req.params.id, !!req.user.isAdmin);
+  if (r.error) return res.status(r.code || 400).json({ error: r.error });
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/hub', requireAdmin, (req, res) => res.json(hub.adminOverview()));
+app.patch('/api/admin/hub/features/:id', requireAdmin, (req, res) => {
+  const r = hub.updateFeature(req.params.id, req.body || {});
+  if (r.error) return res.status(r.code || 400).json({ error: r.error });
+  if (r.raw && r.raw.userId && req.body && req.body.status) {
+    activity.log(r.raw.userId, { type: 'account', title: `Your idea is now "${r.raw.status}"`, detail: r.raw.title + (r.raw.adminNote ? ' - ' + r.raw.adminNote : '') });
+  }
+  res.json({ ok: true, feature: r.feature });
 });
 
 // ---------------------------------------------------------------- saved replies (snippets)

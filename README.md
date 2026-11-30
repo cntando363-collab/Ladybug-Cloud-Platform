@@ -470,3 +470,6 @@ The megaphone button in the console rail opens **Channels**.
 
 ## Installed app extras
 The installed / Android app has features the website does not: a fleet Command Center with smart alerts, PIN and fingerprint app lock, AMOLED theme, gestures and diagnostics. See [APP_PLUS.md](APP_PLUS.md).
+
+## Business profile, feature requests, rating, mobile console
+See [HUB_AND_MOBILE.md](HUB_AND_MOBILE.md).

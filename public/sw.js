@@ -7,7 +7,7 @@
      abort the whole install (the old code used addAll(), which is all-or-nothing).
    - Every page module in public/js is listed below; keep this list in sync with index.html.
 */
-const VERSION = 'ladybug-v23';
+const VERSION = 'ladybug-v24';
 
 const SHELL = [
   '/',
@@ -47,6 +47,8 @@ const SHELL = [
   '/js/wa-ratings.js',
   '/js/wa-brain.js',
   '/js/wa-plans.js',
+  '/js/lb-hub.js',
+  '/js/wa-features.js',
   '/js/wa-snippets.js',
   '/js/wa-commands.js'
 ];

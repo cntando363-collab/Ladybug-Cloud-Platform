@@ -1243,6 +1243,7 @@ function deleteBotFor(bot) {
   try { require('./lib/customcommands').purge(bot.id); } catch (e) { /* ignore */ }
   try { require('./lib/wa-book').purge(bot.id); } catch (e) { /* ignore */ }
   try { require('./lib/chat-archive').purge(bot.id); } catch (e) { /* ignore */ }
+  try { require('./lib/chat-ledger').purge(bot.id); } catch (e) { /* ignore */ }
   return { code: 200, body: { ok: true } };
 }
 
@@ -1673,6 +1674,9 @@ app.get('/api/bots/:id/web/blocklist', requireAuth, (req, res) => { const b = ow
 app.post('/api/bots/:id/web/block', requireAuth, (req, res) => { const b = ownBot(req, res, 'owner'); if (b) webconsole.block(b, req, res); });
 app.post('/api/bots/:id/web/disappearing', requireAuth, (req, res) => { const b = ownBot(req, res, 'owner'); if (b) webconsole.disappearing(b, req, res); });
 app.post('/api/bots/:id/web/sendvoice', requireAuth, (req, res) => { const b = ownBot(req, res, 'agent'); if (b) webconsole.sendVoice(b, req, res); });
+app.get('/api/bots/:id/web/export', requireAuth, (req, res) => { const b = ownBot(req, res, 'owner'); if (b) webconsole.exportData(b, req, res); });
+app.get('/api/bots/:id/web/history-status', requireAuth, (req, res) => { const b = ownBot(req, res); if (b) webconsole.historyStatus(b, req, res); });
+app.get('/api/bots/:id/web/history-search', requireAuth, (req, res) => { const b = ownBot(req, res); if (b) webconsole.historySearch(b, req, res); });
 app.get('/api/bots/:id/web/search', requireAuth, (req, res) => { const b = ownBot(req, res); if (b) webconsole.search(b, req, res); });
 // Advanced: anti-delete archive, conversation analytics, inline translation
 app.get('/api/bots/:id/web/deleted', requireAuth, (req, res) => { const b = ownBot(req, res); if (b) webconsole.deleted(b, req, res); });
@@ -2468,6 +2472,7 @@ async function shutdown() {
     const n = await require('./lib/chat-archive').flushAll(db.listBots().map((b) => b.id));
     if (n) console.log(`[shutdown] mirrored message history for ${n} bot(s)`);
   } catch (e) { /* best effort */ }
+  try { await Promise.race([require('./lib/chat-ledger').flushAll(), new Promise((r) => setTimeout(r, 2500))]); } catch (e) { /* best effort */ }
   mongoSync.close().finally(() => server.close(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000);
 }

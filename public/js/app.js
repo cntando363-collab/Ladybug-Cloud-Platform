@@ -2253,8 +2253,8 @@ async function renderWebConsole() {
     $('#waSnd').onchange = (e) => { P.sound = e.target.checked; savePrefs(); if (P.sound) beep(); };
     $('#waDsk').onchange = async (e) => {
       if (!e.target.checked) { P.desktop = false; return savePrefs(); }
-      if (!('Notification' in window)) { e.target.checked = false; return toast('This browser has no desktop notifications', 'err'); }
-      const perm = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+      if (!('Notification' in window) && !(window.LBNOTIFY && LBNOTIFY.supported())) { e.target.checked = false; return toast('This browser has no desktop notifications', 'err'); }
+      const perm = window.LBNOTIFY ? await LBNOTIFY.ensurePermission() : (Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission());
       P.desktop = perm === 'granted'; e.target.checked = P.desktop; savePrefs();
       if (!P.desktop) toast('Notifications are blocked in your browser settings', 'err');
     };

@@ -1,0 +1,29 @@
+name: iOS app
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: Generate the Xcode project
+        working-directory: ios
+        env:
+          APP_URL: ${{ vars.APP_URL }}
+        run: |
+          npm install
+          npm run setup
+          npx cap add ios
+          npx capacitor-assets generate --ios
+          npx cap sync ios
+      - name: Archive (unsigned)
+        working-directory: ios/ios/App
+        run: |
+          xcodebuild -workspace App.xcworkspace -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath $RUNNER_TEMP/LadybugCloud.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO archive
+          cd $RUNNER_TEMP && zip -qr $GITHUB_WORKSPACE/LadybugCloud-ios.xcarchive.zip LadybugCloud.xcarchive
+      - uses: actions/upload-artifact@v4
+        with: { name: LadybugCloud-ios, path: LadybugCloud-ios.xcarchive.zip }

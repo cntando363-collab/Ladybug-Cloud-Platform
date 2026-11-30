@@ -7,17 +7,23 @@
      abort the whole install (the old code used addAll(), which is all-or-nothing).
    - Every page module in public/js is listed below; keep this list in sync with index.html.
 */
-const VERSION = 'ladybug-v24';
+const VERSION = 'ladybug-v25';
 
 const SHELL = [
   '/',
   '/css/style.css',
+  '/css/console-pro.css',
   '/manifest.webmanifest',
   '/img/logo.png',
+  '/img/logo-tile.svg',
+  '/img/logo-mark.svg',
+  '/img/badge-96.png',
+  '/img/wa-logo-64.png',
   '/img/icon-192.png',
   '/img/icon-512.png',
   '/img/icon-maskable-512.png',
   // core
+  '/js/notify.js',
   '/js/terms.js',
   '/js/app.js',
   '/js/pwa.js',
@@ -112,15 +118,33 @@ self.addEventListener('fetch', (e) => {
   );
 });
 
-// Tapping a Command Center alert opens (or focuses) the app on that bot's console.
+// Tapping a notification: Command Center alerts open the bot's console; WhatsApp message notifications
+// open that exact chat. "Mark as read" works without opening the app at all.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
-  const botId = e.notification.data && e.notification.data.botId;
-  const target = botId ? '/?app=1#/web?bot=' + encodeURIComponent(botId) : '/?app=1#/dashboard';
+  const data = e.notification.data || {};
+  const botId = data.botId;
+  const jid = data.jid;
+  if (e.action === 'read' && botId && jid) {
+    e.waitUntil(
+      fetch('/api/bots/' + encodeURIComponent(botId) + '/web/read', {
+        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ jid })
+      }).catch(() => {})
+    );
+    return;
+  }
+  const target = botId
+    ? '/?app=1#/web?bot=' + encodeURIComponent(botId) + (jid ? '&chat=' + encodeURIComponent(jid) : '')
+    : '/?app=1#/dashboard';
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
       for (const c of list) {
-        if ('focus' in c) { c.navigate && c.navigate(target).catch(() => {}); return c.focus(); }
+        if ('focus' in c) {
+          // The page is already open: tell it which chat to show instead of reloading it.
+          if (jid) { try { c.postMessage({ type: 'lb-open-chat', botId, jid }); } catch (err) { /* ignore */ } }
+          else if (c.navigate) c.navigate(target).catch(() => {});
+          return c.focus();
+        }
       }
       return self.clients.openWindow(target);
     })

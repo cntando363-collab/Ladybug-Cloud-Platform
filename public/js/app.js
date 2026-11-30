@@ -1482,7 +1482,7 @@ async function renderWebConsole() {
     <div class="wa-shell" id="waShell">
       <aside class="wa-side">
         <header class="wa-side-head">
-          <div class="wa-brand"><b>WhatsApp</b><small>by Ntandomods</small></div>
+          <div class="wa-brand"><span><b>WhatsApp</b><small>by Ntandomods</small></span></div>
           <div class="wa-side-icons">
             <button class="wa-icon-btn wa-radar-btn" id="waRadarBtn" title="Response Radar - who is waiting on a reply">${WAI.radar}<i class="wa-rad-badge" id="waRadBadge" hidden></i></button>
             <button class="wa-icon-btn" id="waNew" title="New chat">${WAI.new}</button>
@@ -1505,7 +1505,8 @@ async function renderWebConsole() {
           <img src="/img/logo.png" alt="" class="wa-empty-logo" />
           <h2>WhatsApp - by Ntandomods</h2>
           <p>Send and receive messages as <b>${esc(bot.name)}</b>, live, from your browser.<br>Pick a chat on the left or start a new one.</p>
-          <div class="wa-empty-foot">${WAI.lock} Messages are shown live and never stored on the server</div>
+          <div class="wa-empty-tips"><span><kbd>Ctrl K</kbd>Search everything</span><span>⚡ Saved replies</span><span>🧠 Ladybug Brain</span><span>⬇ Download chats in Profile</span></div>
+          <div class="wa-empty-foot">${WAI.lock} Every message is saved securely, so your history is still here after a restart</div>
         </div>
         <div class="wa-top" id="waTop"></div>
         <div class="wa-find" id="waFind" hidden><input id="waFindInput" placeholder="Search in this chat" autocomplete="off" /><span id="waFindCount"></span><button class="wa-icon-btn" id="waFindClose" title="Close">✕</button></div>
@@ -1626,6 +1627,13 @@ async function renderWebConsole() {
   function notifyNew(d) {
     if (d.entry.fromMe || d.entry.type === 'reaction' || P.muted.includes(d.jid)) return;
     if (d.jid === S.jid && !document.hidden) return;
+    if (window.LBNOTIFY) {
+      LBNOTIFY.message({
+        botId: bot.id, jid: d.jid, name: d.chat.name, avatar: d.chat.avatar || null, isGroup: !!d.chat.isGroup,
+        entry: d.entry, enabled: P.desktop, sound: beep,
+      });
+      return;
+    }
     beep();
     if (P.desktop && 'Notification' in window && Notification.permission === 'granted') {
       try {
@@ -1657,6 +1665,7 @@ async function renderWebConsole() {
     const on = $('#waOnlineN'), un = $('#waUnreadN');
     if (on) on.textContent = online;
     if (un) un.textContent = unread;
+    if (window.LBNOTIFY) LBNOTIFY.setUnread(S.chats.reduce((n, c) => n + (c.unread && !P.muted.includes(c.jid) ? c.unread : 0), 0));
     let cls = 'off', text = 'Checking connection…';
     const wa = S.wa || {};
     const cs = S.conn && S.conn.state;
@@ -1735,6 +1744,7 @@ async function renderWebConsole() {
       { label: P.muted.includes(jid) ? 'Unmute notifications' : 'Mute notifications', run: () => { toggleIn(P.muted, jid); paintList(); } },
       window.WALBL ? { label: 'Labels…', run: () => WALBL.pick(jid) } : null,
       window.WAGAL ? { label: 'Media, docs and links', run: () => WAGAL.open(jid) } : null,
+      { label: 'Download full history (.txt)', run: () => { toast('Preparing your download...'); const a = document.createElement('a'); a.href = `${base}/export?format=txt&jid=${encodeURIComponent(jid)}`; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); } },
       window.WAX ? { label: 'Export chat (.txt)', run: () => WAX.exportChat(jid) } : null,
       ...(window.WAGRP ? WAGRP.menuItems(c) : []),
       c.unread ? { label: 'Mark as read', run: () => { c.unread = 0; api(base + '/read', { method: 'POST', body: { jid } }).catch(() => {}); paintList(); } } : null,
@@ -2037,6 +2047,7 @@ async function renderWebConsole() {
 
   async function openChat(jid) {
     if (window.WAX) WAX.beforeOpen(jid);
+    if (window.LBNOTIFY) LBNOTIFY.clear(jid);
     S.jid = jid; S.replyTo = null; setReply(null);
     $('#waShell').classList.add('chat-open');
     $('#waMain').classList.add('has-chat');
@@ -2198,6 +2209,17 @@ async function renderWebConsole() {
         ${IN_APP ? `<label class="wa-set-row"><span>Keep receiving messages in the background</span><input type="checkbox" id="waBg" ${window.LadybugApp && window.LadybugApp.backgroundEnabled() ? 'checked' : ''} /></label>
         <small class="wa-note">Shows a small "running" notification so Android keeps the connection open while the app is minimised.</small>` : ''}
 
+        ${window.LBNOTIFY ? LBNOTIFY.settingsHtml() : ''}
+
+        <h4 class="wa-sec">Your data</h4>
+        <small class="wa-note" id="waSaved">Every message is saved permanently, so your chats are still here after a restart. Checking...</small>
+        <div class="wa-data-btns">
+          <button type="button" class="wa-notif-test" data-dl="zip">Download everything (.zip)</button>
+          <button type="button" class="wa-link-btn" data-dl="csv">Spreadsheet (.csv)</button>
+          <button type="button" class="wa-link-btn" data-dl="json">Raw data (.json)</button>
+        </div>
+        <small class="wa-note">Photos and voice notes themselves are not stored, only their caption and a small preview.</small>
+
         <h4 class="wa-sec">Privacy</h4>
         ${privRows}
         <label class="wa-set-row"><span>Default disappearing messages</span><select id="waDisappear">${DISAPPEAR.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>
@@ -2236,6 +2258,15 @@ async function renderWebConsole() {
       P.desktop = perm === 'granted'; e.target.checked = P.desktop; savePrefs();
       if (!P.desktop) toast('Notifications are blocked in your browser settings', 'err');
     };
+    if (window.LBNOTIFY) LBNOTIFY.bindSettings(profEl, toast);
+    // Permanent history: show how much is saved and offer downloads
+    api(base + '/history-status').then((h) => {
+      const el = $('#waSaved');
+      if (!el) return;
+      const cloud = h.cloud === 'on' ? 'A second copy is kept in the cloud.' : h.cloud === 'connecting' ? 'Connecting to the cloud copy...' : 'Cloud copy is off: ask the host admin to set MONGODB_URI so history also survives server rebuilds. Download a backup now and then.';
+      el.textContent = `${(h.messages || 0).toLocaleString()} messages in ${(h.chats || 0).toLocaleString()} chats saved permanently. ${cloud}`;
+    }).catch(() => {});
+    profEl.querySelectorAll('[data-dl]').forEach((b) => { b.onclick = () => { toast('Preparing your download...'); const a = document.createElement('a'); a.href = `${base}/export?format=${b.dataset.dl}`; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }; });
     if ($('#waBg')) $('#waBg').onchange = (e) => { try { window.LadybugApp.setBackground(e.target.checked); } catch (err) { /* old app build */ } };
     $('#waDisappear').onchange = (e) => guard(() => api(base + '/disappearing', { method: 'POST', body: { seconds: Number(e.target.value) } }), 'Default timer updated');
     if (window.WUNDO) WUNDO.decorateProfile(profEl);
@@ -2405,6 +2436,16 @@ async function renderWebConsole() {
   window.__lbWaTools = TOOL;
   if (window.WAFEAT) { try { WAFEAT.init({ S, bot, TOOL, $, esc, toast }); } catch (e) { console.error('[wa-features]', e); } }
 
+  // Deep link from a tapped notification: #/web?bot=<id>&chat=<jid> opens that conversation.
+  {
+    const m = /[?&]chat=([^&]+)/.exec(location.hash);
+    if (m) {
+      const jid = decodeURIComponent(m[1]);
+      try { history.replaceState(null, '', location.pathname + location.search + '#/web?bot=' + encodeURIComponent(bot.id)); } catch (e) { /* ignore */ }
+      setTimeout(() => { try { openChat(jid); } catch (e) { console.error('[open-chat]', e); } }, 500);
+    }
+  }
+
   // Deep link from the installed app's "All features" sheet: the tool is stripped from the
   // hash first so a reload (or going back) does not pop the panel open again.
   {
@@ -2443,6 +2484,7 @@ async function renderWebConsole() {
   };
 
   // live updates
+  if (window.LBNOTIFY) LBNOTIFY.onOpen((jid) => { if (jid) openChat(jid); });
   webES = new EventSource(base + '/stream');
   for (const k of ['WACON', 'WASTAT', 'WACHAN']) { if (window[k] && window[k].bindStream) { try { window[k].bindStream(webES); } catch (e) { console.error('[' + k + ']', e); } } }
   webES.addEventListener('message', (ev) => {

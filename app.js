@@ -20,6 +20,7 @@ try { console.log('[web-bridge] hook:', installer.ensureWebBridge()); } catch (e
 try { console.log('[custom-commands] hook:', installer.ensureCustomCommands()); } catch (e) { console.error('[custom-commands] hook failed:', e.message); }
 try { console.log('[session-fix] hook:', installer.ensureSessionFix()); } catch (e) { console.error('[session-fix] hook failed:', e.message); }
 const sessiongen = require('./lib/sessiongen');
+const parental = require('./lib/parental');
 const FileSessionStore = require('./lib/session-store');
 const billing = require('./lib/billing');
 const plans = require('./lib/plans');
@@ -179,6 +180,7 @@ function botView(bot, viewer) {
     resources: st.resources || null,
     team: t,
     owner: bot.userId,
+    guardian: !!bot.guardian,
     shared: !!(t && t.isShared),
     role: t ? t.role : null,
   };
@@ -1185,13 +1187,14 @@ const WEB_ACCOUNT_LIMIT = Math.max(1, parseInt(process.env.WEB_ACCOUNT_LIMIT || 
 const WEB_RESPECT_BOT_LIMIT = process.env.WEB_LINK_RESPECT_BOT_LIMIT === '1';
 
 function createBotFor(user, { name, sessionId }, opts = {}) {
-  const owned = db.botsForUser(user.id);
+  // Parental Guide devices are limited by the Parental Guide pass, not by bot slots, and never count against them.
+  const owned = db.botsForUser(user.id).filter((b) => opts.guardian || !b.guardian);
   const planLimit = billing.botLimitFor(user);
   const limit = opts.web && !WEB_RESPECT_BOT_LIMIT ? Math.max(planLimit, WEB_ACCOUNT_LIMIT) : planLimit;
-  if (opts.web && owned.length >= WEB_ACCOUNT_LIMIT) {
+  if (!opts.guardian && opts.web && owned.length >= WEB_ACCOUNT_LIMIT) {
     return { code: 403, body: { error: `You can link up to ${WEB_ACCOUNT_LIMIT} WhatsApp accounts. Remove one to link another.`, limit: WEB_ACCOUNT_LIMIT } };
   }
-  if (owned.length >= limit) {
+  if (!opts.guardian && owned.length >= limit) {
     return {
       code: 403,
       body: {
@@ -1225,9 +1228,11 @@ function createBotFor(user, { name, sessionId }, opts = {}) {
     autoRestart: true,
     createdAt: new Date().toISOString(),
     status: 'stopped',
+    ...(opts.guardian ? { guardian: true } : {}),
   };
   db.addBot(bot);
   devices.record(user, { sessionId: bot.sessionId, source: 'bot', botId: bot.id });
+  if (opts.guardian) markGuardianDevice(user, bot.sessionId);
   return { code: 200, body: { ok: true, bot: botView(bot) } };
 }
 
@@ -1241,6 +1246,7 @@ function deleteBotFor(bot) {
   if (owner && bot.sessionId) devices.record(owner, { sessionId: bot.sessionId, source: 'bot-deleted' });
   bots.stop(bot.id);
   db.deleteBot(bot.id);
+  if (bot.guardian) { try { parental.remove(bot.id); } catch (e) { /* ignore */ } if (owner) markGuardianDevice(owner, bot.sessionId); }
   try { require('./lib/customcommands').purge(bot.id); } catch (e) { /* ignore */ }
   try { require('./lib/wa-book').purge(bot.id); } catch (e) { /* ignore */ }
   try { require('./lib/chat-archive').purge(bot.id); } catch (e) { /* ignore */ }
@@ -1319,6 +1325,7 @@ app.get('/api/bots/:id/team', requireAuth, (req, res) => {
 app.post('/api/bots/:id/team/invite', requireAuth, async (req, res) => {
   const bot = ownBot(req, res, 'owner');
   if (!bot) return;
+  if (bot.guardian) return res.status(403).json({ error: 'A Parental Guide device cannot be shared with other accounts.' });
   const r = team.invite(bot, req.user, req.body || {});
   if (r.code !== 200 || !r.body || !r.body.invite) return res.status(r.code).json(r.body);
   // Email the invite. A mail failure must not fail the invite itself, so the
@@ -1890,6 +1897,9 @@ app.post('/api/bots/:id/commands/:cid/rotate-secret', requireAuth, (req, res) =>
 // ---------------------------------------------------------------- linked devices (restore)
 /** Attach a saved device to an existing bot (botId) or to a brand new bot (name). Returns { code, body }. */
 function restoreDeviceFor(user, dev, { botId, name, force } = {}, opts = {}) {
+  if (dev.guardian && !opts.guardian) {
+    return { code: 409, body: { error: 'This number was linked as a Parental Guide device. Link it again from the Parental Guide page.', code: 'device_guardian' } };
+  }
   if (dev.status === 'logged_out' && !force) {
     return { code: 409, body: { error: 'WhatsApp logged this device out, so its saved session no longer works. Pair the number again to link it.', code: 'device_logged_out' } };
   }
@@ -1954,10 +1964,10 @@ function accountView(b) {
 }
 
 app.get('/api/web/accounts', requireAuth, (req, res) => {
-  const mine = db.botsForUser(req.user.id);
-  const used = new Set(mine.map((b) => b.sessionId));
+  const mine = db.botsForUser(req.user.id).filter((b) => !b.guardian);
+  const used = new Set(db.botsForUser(req.user.id).map((b) => b.sessionId));
   const saved = (req.user.linkedDevices || [])
-    .filter((d) => d.status !== 'logged_out' && !used.has(d.sessionId))
+    .filter((d) => d.status !== 'logged_out' && !d.guardian && !used.has(d.sessionId))
     .map((d) => devices.view(d));
   res.json({ accounts: mine.map(accountView), saved, max: WEB_ACCOUNT_LIMIT });
 });
@@ -2004,9 +2014,173 @@ try {
 // WhatsApp logged the number out: flag every saved copy so nobody tries to restore a dead session.
 require('./lib/events').bus.on('bot', (e) => {
   if (e && e.type === 'logged_out') {
+    try { parental.onLoggedOut(e.botId); } catch (err) { /* monitor is best effort */ }
     const b = db.findBotById(e.botId);
     if (b) devices.markLoggedOut(b.sessionId);
   }
+});
+
+// ---------------------------------------------------------------- Parental Guide
+// A parent links their child's own WhatsApp number (the child types the pairing code on their phone).
+// The bot runs read-only; lib/parental.js turns what it sees into alerts and summaries. See PARENTAL_GUIDE.md.
+function markGuardianDevice(user, sessionId) {
+  try {
+    const info = sessionId ? sessioninfo.decode(sessionId) : null;
+    const dev = info && (user.linkedDevices || []).find((d) => d.number === info.number);
+    if (dev && !dev.guardian) { dev.guardian = true; db.save(); }
+  } catch (e) { /* device registry is a convenience */ }
+}
+
+parental.configure({
+  notify: (userId, body) => notifyUser(userId, body),
+  email: async (userId, subject, text) => {
+    const u = db.findUserById(userId);
+    if (!u || !u.email || !u.emailVerifiedAt) return { ok: false };
+    return require('./lib/mailer').send({ to: u.email, subject, text });
+  },
+  activity: (userId, entry) => { try { activity.log(userId, entry); } catch (e) { /* optional */ } },
+});
+setInterval(() => { try { parental.tick(); } catch (e) { console.error('[parental]', e.message); } }, 60 * 1000).unref();
+
+const guardianBot = (req, res) => {
+  const bot = db.findBotById(req.params.id);
+  if (!bot || !bot.guardian || bot.userId !== req.user.id || !parental.child(bot.id)) {
+    res.status(404).json({ error: 'Child device not found' });
+    return null;
+  }
+  return bot;
+};
+const pgErr = (res, e) => res.status(e && e.status ? e.status : 400).json({ error: e && e.message ? e.message : 'Request failed' });
+
+app.get('/api/parental', requireAuth, (req, res) => {
+  const why = parental.canLink(req.user);
+  res.json({
+    info: parental.info(),
+    pass: parental.passFor(req.user),
+    canLink: !why,
+    reason: why,
+    needPass: !billing.featureActive(req.user, 'parental'),
+    children: parental.list(req.user.id),
+  });
+});
+
+// Parental Guide pairing uses its own code (default TRUSTBOT) and its own job table, so a child's number is never
+// visible to the normal link routes and never lands in the saved-devices list before the guardian has confirmed.
+const PARENTAL_PAIRING_CODE = String(process.env.PARENTAL_PAIRING_CODE || 'TRUSTBOT').trim().toUpperCase();
+const guardianPairs = new Map(); // jobId -> userId
+app.post('/api/parental/pair', requireAuth, (req, res) => {
+  const why = parental.canLink(req.user);
+  if (why) return res.status(402).json({ error: why, needPass: !billing.featureActive(req.user, 'parental') });
+  try {
+    const job = sessiongen.start((req.body || {}).phone, { pairingCode: /^[A-Z0-9]{8}$/.test(PARENTAL_PAIRING_CODE) ? PARENTAL_PAIRING_CODE : 'random' });
+    guardianPairs.set(job.id, req.user.id);
+    setTimeout(() => guardianPairs.delete(job.id), 30 * 60_000).unref();
+    res.json({ ok: true, job });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.get('/api/parental/pair/:id', requireAuth, (req, res) => {
+  const job = guardianPairs.get(req.params.id) === req.user.id ? sessiongen.get(req.params.id) : null;
+  if (!job) return res.status(404).json({ error: 'Pairing job not found or expired.' });
+  res.json({ job });
+});
+app.delete('/api/parental/pair/:id', requireAuth, (req, res) => {
+  if (guardianPairs.get(req.params.id) === req.user.id) { sessiongen.cancel(req.params.id); guardianPairs.delete(req.params.id); }
+  res.json({ ok: true });
+});
+
+// Finish a Parental Guide pairing job (POST /api/parental/pair) as a guarded child device.
+app.post('/api/parental/link', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const why = parental.canLink(req.user);
+  if (why) return res.status(402).json({ error: why, needPass: !billing.featureActive(req.user, 'parental') });
+  try { parental.checkConsent(b); } catch (e) { return pgErr(res, e); }
+  const job = guardianPairs.get(String(b.jobId)) === req.user.id ? sessiongen.get(String(b.jobId)) : null;
+  if (!job) return res.status(404).json({ error: 'Pairing job not found or expired. Start again.' });
+  if (job.status !== 'ready' || !job.sessionId) return res.status(409).json({ error: 'WhatsApp has not confirmed the link yet.' });
+  const info = sessioninfo.decode(job.sessionId);
+  const name = String(b.childName || (info && info.name) || 'My child').replace(/[<>]/g, '').trim().slice(0, 40) || 'My child';
+  const r = createBotFor(req.user, { name, sessionId: job.sessionId }, { guardian: true });
+  if (r.code !== 200) return res.status(r.code).json(r.body);
+  const bot = db.findBotById(r.body.bot.id);
+  try {
+    parental.enroll(req.user, bot, { ...b, childName: name }, { ip: req.ip });
+  } catch (e) {
+    deleteBotFor(bot);
+    return pgErr(res, e);
+  }
+  const s = startBotFor(bot, req.user);
+  sessiongen.cancel(job.id);
+  guardianPairs.delete(job.id);
+  try { activity.log(req.user.id, { type: 'security', title: 'Parental Guide device linked', detail: name }); } catch (e) { /* optional */ }
+  res.json({ ok: true, child: parental.view(parental.child(bot.id)), start: s.code === 200 ? 'started' : (s.body && s.body.error) || 'not started' });
+});
+
+app.get('/api/parental/children/:id', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  const c = parental.child(bot.id);
+  const days = Math.min(60, Math.max(1, parseInt(req.query.days, 10) || 7));
+  res.json({
+    child: parental.view(c),
+    report: parental.report(bot.id, { days }),
+    events: parental.events(bot.id, { limit: 30 }),
+    bot: { running: bots.status(bot.id).running, status: bots.status(bot.id).status, suspendedReason: bot.suspendedReason || null },
+    categories: parental.info().categories,
+  });
+});
+
+app.get('/api/parental/children/:id/events', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  res.json({ events: parental.events(bot.id, { limit: req.query.limit, minSev: parseInt(req.query.minSev, 10) || 0, cat: String(req.query.cat || ''), unacked: req.query.unacked === '1' }) });
+});
+
+app.post('/api/parental/children/:id/ack', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  try { res.json({ ok: true, acknowledged: parental.ack(bot.id, String((req.body || {}).id || 'all')), child: parental.view(parental.child(bot.id)) }); } catch (e) { pgErr(res, e); }
+});
+
+app.put('/api/parental/children/:id/settings', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  try {
+    const c = parental.update(bot.id, req.body || {});
+    if ((req.body || {}).childName) db.updateBot(bot.id, { name: c.cfg.childName });
+    res.json({ ok: true, child: parental.view(c) });
+  } catch (e) { pgErr(res, e); }
+});
+
+app.get('/api/parental/children/:id/conversations', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  try { res.json(parental.conversation(bot.id, String(req.query.jid || ''), { limit: parseInt(req.query.limit, 10) || 60, before: parseInt(req.query.before, 10) || 0 })); } catch (e) { pgErr(res, e); }
+});
+
+app.get('/api/parental/children/:id/export', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  res.setHeader('Content-Disposition', `attachment; filename="parental-guide-${bot.id}.json"`);
+  res.json(parental.exportData(bot.id));
+});
+
+app.post('/api/parental/children/:id/reconnect', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  const r = bots.status(bot.id).running ? restartBotFor(bot, req.user) : startBotFor(bot, req.user);
+  res.status(r.code).json(r.body);
+});
+
+// Stop monitoring: the bot is deleted and everything collected for this child (events, statistics, chat history) is erased.
+app.delete('/api/parental/children/:id', requireAuth, (req, res) => {
+  const bot = guardianBot(req, res);
+  if (!bot) return;
+  const name = bot.name;
+  deleteBotFor(bot);
+  try { activity.log(req.user.id, { type: 'security', title: 'Parental Guide device removed', detail: name }); } catch (e) { /* optional */ }
+  res.json({ ok: true });
 });
 
 // ---------------------------------------------------------------- public status
@@ -2390,8 +2564,8 @@ function botWatchdog() {
       const owner = db.findUserById(bot.userId);
       if (!owner) continue;
       // never revive a bot its owner can no longer pay for - billingTick stops those
-      const paid = billing.runsFree(owner) || (bot.coinPaidUntil && bot.coinPaidUntil > Date.now()) ||
-        billing.totalCoins(owner) >= billing.cfg.botCoinCost;
+      const paid = bot.guardian ? billing.featureActive(owner, 'parental') : (billing.runsFree(owner) || (bot.coinPaidUntil && bot.coinPaidUntil > Date.now()) ||
+        billing.totalCoins(owner) >= billing.cfg.botCoinCost);
       if (!paid) continue;
       if (bots.revive(bot)) console.log(`[watchdog] restarted "${bot.name}" (${owner.username})`);
     }
@@ -2441,9 +2615,9 @@ function billingTick() {
       }
       continue;
     }
-    console.log(`[billing] stopping "${bot.name}" (${owner.username}): out of coins`);
+    console.log(`[billing] stopping "${bot.name}" (${owner.username}): ${bot.guardian ? 'Parental Guide pass ended' : 'out of coins'}`);
     bots.stop(bot.id);
-    db.updateBot(bot.id, { status: 'stopped', suspendedReason: 'Out of coins - claim daily coins, buy a coin pack or subscribe, then press Start.' });
+    db.updateBot(bot.id, { status: 'stopped', suspendedReason: bot.guardian ? auth.reason : 'Out of coins - claim daily coins, buy a coin pack or subscribe, then press Start.' });
   }
 }
 setInterval(billingTick, 60 * 1000).unref();

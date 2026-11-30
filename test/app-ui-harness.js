@@ -70,14 +70,14 @@ const PASS = process.env.LB_PASS || 'secret123';
   ok('sheet opens', await page.locator('#appSheet.show').count() === 1);
   ok('body locks scroll behind the sheet', await page.evaluate(() => document.body.classList.contains('appsheet-open')));
   const tools = await page.locator('#appSheet [data-tool]').count();
-  ok('all 21 WhatsApp console tools are listed', tools === 21, String(tools));
+  ok('all 27 WhatsApp console tools are listed', tools === 27, String(tools));
   const pages = await page.locator('#appSheet [data-href]').count();
-  ok('all 10 pages are listed', pages === 10, String(pages));
+  ok('all 13 pages are listed', pages === 13, String(pages));
   ok('device actions are listed', await page.locator('#appSheet [data-act]').count() >= 3);
   const groups = await page.locator('#appSheet .appsheet-group h3').allInnerTexts();
   ok('sheet is grouped', groups.length >= 4, JSON.stringify(groups));
   const labels = await page.locator('#appSheet [data-tool] b').allInnerTexts();
-  ok('every console tool has a label', labels.length === 21 && labels.every((l) => l.trim().length > 2), JSON.stringify(labels));
+  ok('every console tool has a label', labels.length === 27 && labels.every((l) => l.trim().length > 2), JSON.stringify(labels));
 
   // open a page from the sheet
   await page.locator('#appSheet [data-href="#/storage"]').click();

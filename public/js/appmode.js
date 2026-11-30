@@ -15,11 +15,26 @@
 (function () {
   var FEATURE_KEY = 'lb_app_mode';
 
+  /* A phone or small tablet in a normal browser tab. It gets the same app shell as the
+     installed app, so every feature is reachable without switching to "Desktop site".
+     screen.* keeps the real device size even when the browser pretends to be a desktop. */
+  function phoneBrowser() {
+    try {
+      var coarse = window.matchMedia('(pointer: coarse)').matches || window.matchMedia('(hover: none)').matches;
+      var small = Math.min(window.screen.width || 9999, window.screen.height || 9999) <= 820;
+      return coarse && small;
+    } catch (e) { return false; }
+  }
+  var VIA_PHONE_WEB = false;
+
   function detect() {
+    var wrapper = /LadybugCloudApp/.test(navigator.userAgent);
     try {
       if (/[?&]app=1\b/.test(location.search)) return true;
       if (/[?&]app=0\b/.test(location.search)) return false;
       if (localStorage.getItem(FEATURE_KEY) === '1') return true;
+      // "Website view" was chosen from the sheet on a phone browser.
+      if (!wrapper && localStorage.getItem(FEATURE_KEY) === '0') return false;
     } catch (e) { /* private mode */ }
     try {
       if (window.matchMedia('(display-mode: standalone)').matches) return true;
@@ -27,16 +42,31 @@
       if (window.matchMedia('(display-mode: fullscreen)').matches) return true;
     } catch (e) { /* old browser */ }
     // The Android wrapper app always runs the installed-app shell.
-    if (/LadybugCloudApp/.test(navigator.userAgent)) return true;
-    return navigator.standalone === true;
+    if (wrapper) return true;
+    if (navigator.standalone === true) return true;
+    if (phoneBrowser()) { VIA_PHONE_WEB = true; return true; }
+    return false;
   }
 
   var ON = detect();
   if (!ON) {
     window.LBAPP = { on: false, open: function () {}, close: function () {}, refresh: function () {} };
+    // A phone user who chose "Website view" can always get back to the app view.
+    try {
+      if (phoneBrowser() && localStorage.getItem(FEATURE_KEY) === '0') {
+        var back = document.createElement('button');
+        back.type = 'button';
+        back.className = 'appweb-back';
+        back.textContent = '📱 App view';
+        back.onclick = function () { try { localStorage.setItem(FEATURE_KEY, '1'); } catch (e) { /* ignore */ } location.reload(); };
+        document.addEventListener('DOMContentLoaded', function () { document.body.appendChild(back); });
+        if (document.readyState !== 'loading') document.body.appendChild(back);
+      }
+    } catch (e) { /* ignore */ }
     return;
   }
   document.documentElement.setAttribute('data-app', '1');
+  if (VIA_PHONE_WEB) document.documentElement.setAttribute('data-appweb', '1');
 
   var esc = function (s) {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
@@ -59,6 +89,9 @@
     '/terms': 'Terms',
     '/web': 'WhatsApp',
     '/admin': 'Admin',
+    '/feedback': 'Your Ladybug',
+    '/plans': 'Plan & usage',
+    '/mail': 'Mail',
   };
 
   /* Crisp line icons for the chrome; the sheet tiles keep their colourful emoji. */
@@ -83,40 +116,58 @@
       { icon: '💬', label: 'WhatsApp', href: '#/web', note: 'Chats, groups and status' },
       { icon: '🗂', label: 'Storage', href: '#/storage', note: 'Your drive and uploads' },
       { icon: '🔔', label: 'Activity', href: '#/activity', note: 'Everything that happened' },
+      { icon: '✉️', label: 'Mail', href: '#/mail', note: 'Your Ladybug inbox' },
     ] },
-    { group: 'Account', items: [
+    { group: 'Billing', items: [
+      { icon: '📈', label: 'Plan & usage', href: '#/plans', note: 'Meters, limits, receipts' },
       { icon: '💳', label: 'Pay', href: '#/pay', note: 'Coins, plan and ZiG prices' },
+    ] },
+    { group: 'Your Ladybug', items: [
+      { icon: '🏪', label: 'Feedback & profile', href: '#/feedback', note: 'Business profile, request features, rate the app' },
+      { icon: '✉️', label: 'Contact admin', href: '#/support', note: 'Messages and support' },
+    ] },
+    { group: 'Account & developers', items: [
       { icon: '⚙️', label: 'Settings', href: '#/settings', note: 'Profile, password, sessions' },
       { icon: '🧩', label: 'Developers', href: '#/developers', note: 'API keys and webhooks' },
       { icon: '📈', label: 'Status', href: '#/status', note: 'Platform and bot uptime' },
-      { icon: '✉️', label: 'Contact admin', href: '#/support', note: 'Messages and support' },
       { icon: '📄', label: 'Terms', href: '#/terms', note: 'Terms of service' },
     ] },
   ];
 
-  /* Every WhatsApp console tool, each deep-linked so the installed app can reach it in one tap. */
+  /* Every WhatsApp console tool, each deep-linked so the installed app can reach it in one tap.
+     `cat` groups them in the sheet; the keys match the TOOL map in app.js. */
+  var TOOL_CATS = [
+    ['chats', 'Chats & inbox'], ['auto', 'Automation'], ['ai', 'AI & language'],
+    ['people', 'People & groups'], ['insights', 'Insights'], ['setup', 'Account & look'],
+  ];
   var TOOLS = [
-    { icon: '📝', label: 'Chat Digest', tool: 'digest', note: 'Summarise a conversation' },
-    { icon: '🗒', label: 'Notes & follow-ups', tool: 'notes', note: 'Keep track of promises' },
-    { icon: '🌍', label: 'Auto-translate', tool: 'translate', note: 'Read chats in your language' },
-    { icon: '📡', label: 'Response Radar', tool: 'radar', note: 'Who is waiting on a reply' },
-    { icon: '🗑', label: 'Deleted messages', tool: 'deleted', note: 'What was removed' },
-    { icon: '📊', label: 'Analytics', tool: 'analytics', note: 'Who talks the most' },
-    { icon: '📣', label: 'Broadcast', tool: 'broadcast', note: 'Message many chats at once' },
-    { icon: '🏷', label: 'Labels', tool: 'labels', note: 'Organise chats' },
-    { icon: '🖼', label: 'Gallery', tool: 'gallery', note: 'Media in a chat' },
-    { icon: '👥', label: 'Contacts', tool: 'contacts', note: 'Find or add someone' },
-    { icon: '➕', label: 'New group', tool: 'groups', note: 'Create a group chat' },
-    { icon: '⭕', label: 'Status & stories', tool: 'stories', note: 'Post and view status' },
-    { icon: '📢', label: 'Channels', tool: 'channels', note: 'Follow channels' },
-    { icon: '🤖', label: 'Automation', tool: 'auto', note: 'Auto-replies and rules' },
-    { icon: '🎨', label: 'Appearance', tool: 'appearance', note: 'Theme and wallpaper' },
-    { icon: '🔗', label: 'Linked numbers', tool: 'accounts', note: 'Manage WhatsApp sessions' },
-    { icon: '✨', label: 'AI assistant', tool: 'ai', note: 'Replies, summaries, transcription' },
-    { icon: '🧭', label: 'Chatbot flows', tool: 'flows', note: 'Multi-step auto-replies' },
-    { icon: '🧠', label: 'Ladybug Brain', tool: 'brain', note: 'Built-in auto-responder' },
-    { icon: '⭐', label: 'Ratings', tool: 'ratings', note: 'What customers rate you' },
-    { icon: '✋', label: 'Human takeover', tool: 'pause', note: 'Pause the bot in a chat' },
+    { cat: 'chats', icon: '✏️', label: 'New chat', tool: 'newchat', note: 'Start a conversation' },
+    { cat: 'chats', icon: '⭐', label: 'Starred messages', tool: 'starred', note: 'Messages you saved' },
+    { cat: 'chats', icon: '📡', label: 'Response Radar', tool: 'radar', note: 'Who is waiting on a reply' },
+    { cat: 'chats', icon: '✋', label: 'Human takeover', tool: 'pause', note: 'Pause the bot in a chat' },
+    { cat: 'chats', icon: '🗒', label: 'Notes & follow-ups', tool: 'notes', note: 'Keep track of promises' },
+    { cat: 'chats', icon: '🏷', label: 'Labels', tool: 'labels', note: 'Organise chats' },
+    { cat: 'chats', icon: '⚡', label: 'Saved replies', tool: 'snippets', note: 'Type / to reuse an answer' },
+    { cat: 'chats', icon: '🖼', label: 'Gallery', tool: 'gallery', note: 'Media in a chat' },
+    { cat: 'auto', icon: '🤖', label: 'Automation', tool: 'auto', note: 'Auto-replies and rules' },
+    { cat: 'auto', icon: '🧭', label: 'Chatbot flows', tool: 'flows', note: 'Multi-step auto-replies' },
+    { cat: 'auto', icon: '🧠', label: 'Ladybug Brain', tool: 'brain', note: 'Built-in auto-responder' },
+    { cat: 'auto', icon: '📣', label: 'Broadcast', tool: 'broadcast', note: 'Message many chats at once' },
+    { cat: 'auto', icon: '🛠', label: 'Custom commands', tool: 'commands', note: 'Your own bot commands' },
+    { cat: 'ai', icon: '✨', label: 'AI assistant', tool: 'ai', note: 'Replies, summaries, transcription' },
+    { cat: 'ai', icon: '🌍', label: 'Auto-translate', tool: 'translate', note: 'Read chats in your language' },
+    { cat: 'ai', icon: '📝', label: 'Chat Digest', tool: 'digest', note: 'Summarise a conversation' },
+    { cat: 'ai', icon: '⭐', label: 'Ratings', tool: 'ratings', note: 'What customers rate you' },
+    { cat: 'people', icon: '👥', label: 'Contacts', tool: 'contacts', note: 'Find or add someone' },
+    { cat: 'people', icon: '➕', label: 'New group', tool: 'groups', note: 'Create a group chat' },
+    { cat: 'people', icon: '⭕', label: 'Status & stories', tool: 'stories', note: 'Post and view status' },
+    { cat: 'people', icon: '📢', label: 'Channels', tool: 'channels', note: 'Follow channels' },
+    { cat: 'insights', icon: '📊', label: 'Analytics', tool: 'analytics', note: 'Who talks the most' },
+    { cat: 'insights', icon: '🗑', label: 'Deleted messages', tool: 'deleted', note: 'What was removed' },
+    { cat: 'setup', icon: '🔗', label: 'Linked numbers', tool: 'accounts', note: 'Manage WhatsApp sessions' },
+    { cat: 'setup', icon: '🙋', label: 'Profile & settings', tool: 'profile', note: 'Name, photo, privacy' },
+    { cat: 'setup', icon: '🎨', label: 'Appearance', tool: 'appearance', note: 'Theme and wallpaper' },
+    { cat: 'setup', icon: '🌓', label: 'Light / dark', tool: 'theme', note: 'Switch the WhatsApp theme' },
   ];
 
   var bar = null;
@@ -223,32 +274,52 @@
           '<div><b>All features</b><small>Everything Ladybug Cloud can do, one tap away.</small></div>' +
           '<button type="button" class="appsheet-x" id="appSheetX" aria-label="Close">✕</button>' +
         '</div>' +
-        '<div class="appsheet-body">' +
+        '<div class="appsheet-search"><input id="appSheetQ" type="search" placeholder="Search every feature…" autocomplete="off" spellcheck="false"></div>' +
+        '<div class="appsheet-body" id="appSheetBody">' +
           PAGES.map(tiles).join('') +
-          '<section class="appsheet-group">' +
+          '<section class="appsheet-group appsheet-wa">' +
             '<h3>WhatsApp console tools</h3>' +
             '<p class="appsheet-hint">Opens your bot\'s console with the tool already running.</p>' +
-            '<div class="appsheet-grid">' +
-              TOOLS.map(function (t) {
-                return '<button type="button" class="apptile" data-tool="' + esc(t.tool) + '">' +
-                  '<i>' + esc(t.icon) + '</i><b>' + esc(t.label) + '</b><small>' + esc(t.note) + '</small>' +
-                '</button>';
-              }).join('') +
-            '</div>' +
+            TOOL_CATS.map(function (c) {
+              var list = TOOLS.filter(function (t) { return t.cat === c[0]; });
+              return '<div class="appsheet-sub"><h4>' + esc(c[1]) + '</h4><div class="appsheet-grid">' +
+                list.map(function (t) {
+                  return '<button type="button" class="apptile" data-tool="' + esc(t.tool) + '">' +
+                    '<i>' + esc(t.icon) + '</i><b>' + esc(t.label) + '</b><small>' + esc(t.note) + '</small></button>';
+                }).join('') + '</div></div>';
+            }).join('') +
           '</section>' +
+          (loggedIn() && state.user.isAdmin ? '<section class="appsheet-group"><h3>Admin</h3><div class="appsheet-grid"><button type="button" class="apptile" data-href="#/admin"><i>🛡</i><b>Admin panel</b><small>Users, bots, payments, feedback</small></button></div></section>' : '') +
           '<section class="appsheet-group">' +
             '<h3>This device</h3>' +
             '<div class="appsheet-grid">' +
               '<button type="button" class="apptile" data-act="search"><i>🔍</i><b>Search</b><small>Bots, files and activity</small></button>' +
               '<button type="button" class="apptile" data-act="refresh"><i>🔄</i><b>Check for update</b><small>Reload the newest build</small></button>' +
               (/LadybugCloudApp/.test(navigator.userAgent) ? '<button type="button" class="apptile" data-act="apk"><i>🤖</i><b>Update Android app</b><small>Download the newest app</small></button>' : '<a class="apptile" href="/download/android" style="text-decoration:none;color:inherit"><i>🤖</i><b>Android app</b><small>Download the APK</small></a>') +
+              (VIA_PHONE_WEB ? '<button type="button" class="apptile" data-act="webview"><i>🖥</i><b>Website view</b><small>Switch to the full website layout</small></button>' : '') +
               '<button type="button" class="apptile" data-act="logout"><i>🚪</i><b>Log out</b><small>End this session</small></button>' +
             '</div>' +
           '</section>' +
+          '<div class="appsheet-none" hidden>No feature matches that search.</div>' +
         '</div>' +
       '</div>';
     document.body.appendChild(sheet);
     sheet.querySelector('#appSheetX').onclick = close;
+    sheet.querySelector('#appSheetQ').addEventListener('input', function (ev) {
+      var q = ev.target.value.trim().toLowerCase();
+      var any = false;
+      sheet.querySelectorAll('.appsheet-group, .appsheet-sub').forEach(function (g) { g.hidden = false; });
+      sheet.querySelectorAll('.apptile').forEach(function (t) {
+        var hit = !q || t.textContent.toLowerCase().indexOf(q) >= 0;
+        t.hidden = !hit;
+        if (hit) any = true;
+      });
+      if (q) {
+        sheet.querySelectorAll('.appsheet-sub').forEach(function (g) { g.hidden = !g.querySelector('.apptile:not([hidden])'); });
+        sheet.querySelectorAll('.appsheet-group').forEach(function (g) { g.hidden = !g.querySelector('.apptile:not([hidden])'); });
+      }
+      sheet.querySelector('.appsheet-none').hidden = any;
+    });
     sheet.addEventListener('click', function (e) {
       if (e.target === sheet) close();
       var t = e.target.closest('[data-href]');
@@ -261,6 +332,7 @@
         close();
         if (a === 'search') { if (window.LBPAL) window.LBPAL.open(); }
         else if (a === 'apk') { location.href = '/download/android'; }
+        else if (a === 'webview') { try { localStorage.setItem(FEATURE_KEY, '0'); } catch (e2) { /* ignore */ } location.reload(); }
         else if (window.LBAPP && window.LBAPP.actions && typeof window.LBAPP.actions[a] === 'function') { window.LBAPP.actions[a](); }
         else if (a === 'refresh') {
           if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then(function (r) { return r && r.update(); }).catch(function () {});

@@ -60,9 +60,9 @@ ok('the tab bar has home, chats, drive, activity and all', () => {
 const pageHrefs = [...appmode.matchAll(/href: '#(\/[a-z]*)'/g)].map((m) => m[1]);
 const routeKeys = [...appjs.matchAll(/^\s*'(\/[a-z]*)':\s*render[A-Za-z]+/gm)].map((m) => m[1]);
 
-ok('the sheet lists 10 pages', () => {
-  assert.strictEqual(pageHrefs.length, 10, 'found ' + pageHrefs.length + ': ' + pageHrefs.join(', '));
-  assert.strictEqual(new Set(pageHrefs).size, 10, 'duplicate page');
+ok('the sheet lists 13 pages', () => {
+  assert.strictEqual(pageHrefs.length, 13, 'found ' + pageHrefs.length + ': ' + pageHrefs.join(', '));
+  assert.strictEqual(new Set(pageHrefs).size, 13, 'duplicate page');
 });
 
 ok('every page in the sheet is a real route', () => {
@@ -72,13 +72,13 @@ ok('every page in the sheet is a real route', () => {
 
 /* ---- every tool in the sheet must be wired to an open function ---- */
 const toolIds = [...appmode.matchAll(/tool: '([a-z]+)'/g)].map((m) => m[1]);
-const dispatch = /const TOOL = \{([\s\S]*?)\n      \};/.exec(appjs);
+const dispatch = /const TOOL = \{([\s\S]*?)\n  \};/.exec(appjs);
 assert.ok(dispatch, 'deep-link TOOL map not found in app.js');
 const wired = [...dispatch[1].matchAll(/^\s*([a-z]+):\s*\(\)/gm)].map((m) => m[1]);
 
-ok('the sheet lists all 21 console tools', () => {
-  assert.strictEqual(toolIds.length, 21, 'found ' + toolIds.length);
-  assert.strictEqual(new Set(toolIds).size, 21, 'duplicate tool');
+ok('the sheet lists all 27 console tools', () => {
+  assert.strictEqual(toolIds.length, 27, 'found ' + toolIds.length);
+  assert.strictEqual(new Set(toolIds).size, 27, 'duplicate tool');
 });
 
 ok('every console tool has a deep-link handler', () => {

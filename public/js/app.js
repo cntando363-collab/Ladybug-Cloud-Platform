@@ -3461,6 +3461,7 @@ async function adminUsers(el) {
                   <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"alerts","grantFeatureDays":30}' title="Grant 30 days of Crash alerts">+alerts</button>
                   <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"uptime","grantFeatureDays":30}' title="Grant 30 days of Uptime history">+uptime</button>
                   <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"api","grantFeatureDays":30}' title="Grant 30 days of the API Pass">+API</button>
+                  <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"parental","grantFeatureDays":30}' title="Grant 30 days of Parental Guide">+parental</button>
                   ${u.id !== state.user.id ? `<button class="btn btn-sm btn-danger" data-udel="${u.id}">Delete</button>` : ''}
                 </td>
               </tr>`).join('')}

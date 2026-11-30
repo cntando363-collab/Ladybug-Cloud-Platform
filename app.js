@@ -130,6 +130,7 @@ function publicUser(u) {
     envVarsUntil: u.envVarsUntil || null,
     alertsUntil: u.alertsUntil || null,
     uptimeUntil: u.uptimeUntil || null,
+    parentalUntil: u.parentalUntil || null,
     apiUntil: u.apiUntil || null,
   };
 }
@@ -969,7 +970,7 @@ app.delete('/api/admin/messages/:userId', requireAdmin, (req, res) => {
 // ---------------------------------------------------------------- payment submissions
 // A user reports a transfer ("I paid"); the admin approves it in one click and the
 // plan is switched on automatically, instead of hand-editing the user row.
-const PAY_ITEMS = ['unlimited', 'autoclaim', 'slot', 'envvars', 'alerts', 'uptime', 'api', ...plans.PAID.filter((k) => k !== 'starter'), ...billing.cfg.packs.map((p) => p.key)];
+const PAY_ITEMS = ['unlimited', 'autoclaim', 'slot', 'envvars', 'alerts', 'uptime', 'parental', 'api', ...plans.PAID.filter((k) => k !== 'starter'), ...billing.cfg.packs.map((p) => p.key)];
 
 function paymentView(x) {
   const u = db.findUserById(x.userId);
@@ -1003,7 +1004,7 @@ function applyPurchase(u, item, qty) {
   if (billing.FEATURES[item]) {
     const days = billing.FEATURES[item].days();
     billing.grantFeature(u, item, days);
-    const label = { envvars: 'Custom bot settings', alerts: 'Crash alerts', uptime: 'Uptime history', api: 'API Pass' }[item];
+    const label = { envvars: 'Custom bot settings', alerts: 'Crash alerts', uptime: 'Uptime history', parental: 'Parental Guide', api: 'API Pass' }[item];
     return `${label} for ${days} days`;
   }
   if (billing.packByKey(item)) {

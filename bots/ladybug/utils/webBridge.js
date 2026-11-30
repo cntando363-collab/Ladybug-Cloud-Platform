@@ -14,6 +14,8 @@ const MAX_PER_CHAT = 200;
 const MAX_TEXT = 4096;
 
 const enabled = typeof process.send === 'function' && process.env.LADYBUG_WEB === '1';
+// Parental Guide: a child's device is strictly read-only. See lockDown() below.
+const guardian = enabled && process.env.LADYBUG_GUARDIAN === '1';
 
 const chats = new Map(); // jid -> chat
 const msgs = new Map(); //  jid -> [message]
@@ -1599,6 +1601,47 @@ function startPersistence() {
   process.on('beforeExit', flushNow);
 }
 
+/* ---- Parental Guide: read-only socket ------------------------------------------------------
+ * A guarded device only OBSERVES. Every call that would send, read, change a profile or privacy
+ * setting, join/leave a group, block someone or answer a call is replaced by a no-op, so no feature
+ * of the bot (commands, brain, auto-replies, status viewer, custom commands, a console action) can
+ * act as the child. The single exception is guardianNotice(): one fixed message to the child's own
+ * "Message yourself" chat telling them Parental Guide is active. */
+const GUARD_NOOP = [
+  'sendMessage', 'relayMessage', 'sendPresenceUpdate', 'readMessages', 'sendReceipt', 'sendReceipts',
+  'updateProfileStatus', 'updateProfileName', 'updateProfilePicture', 'removeProfilePicture',
+  'updateBlockStatus', 'chatModify', 'star', 'rejectCall', 'createCallLink',
+  'groupCreate', 'groupLeave', 'groupUpdateSubject', 'groupUpdateDescription', 'groupParticipantsUpdate',
+  'groupSettingUpdate', 'groupToggleEphemeral', 'groupMemberAddMode', 'groupJoinApprovalMode',
+  'groupAcceptInvite', 'groupAcceptInviteV4', 'groupRevokeInvite', 'groupRequestParticipantsUpdate',
+  'updateLastSeenPrivacy', 'updateOnlinePrivacy', 'updateProfilePicturePrivacy', 'updateStatusPrivacy',
+  'updateReadReceiptsPrivacy', 'updateGroupsAddPrivacy', 'updateCallPrivacy', 'updateMessagesPrivacy',
+  'updateDefaultDisappearingMode', 'newsletterCreate', 'newsletterFollow', 'newsletterUnfollow',
+  'newsletterMute', 'newsletterUnmute', 'newsletterDelete', 'subscribeNewsletterUpdates',
+  'addChatLabel', 'removeChatLabel', 'addMessageLabel', 'removeMessageLabel', 'addLabel',
+];
+let guardianSend = null;
+function lockDown(s) {
+  try {
+    if (s.__guardianLocked) return;
+    guardianSend = typeof s.sendMessage === 'function' ? s.sendMessage.bind(s) : null;
+    for (const name of GUARD_NOOP) {
+      if (typeof s[name] === 'function') s[name] = async (jid) => (name === 'sendMessage' || name === 'relayMessage' ? { key: { id: 'GUARDIAN_READ_ONLY', remoteJid: jid, fromMe: true }, message: {} } : undefined);
+    }
+    // The bot's own message handler must see nothing (no commands, no replies, no log lines with message text),
+    // but listeners such as the inactivity watchdog still get their tick. The bridge itself registered first.
+    const on = s.ev.on.bind(s.ev);
+    s.ev.on = (event, fn) => {
+      if (event === 'messages.upsert') return on(event, (p) => { try { fn({ messages: [], type: p && p.type }); } catch (e) { /* ignore */ } });
+      if (event === 'call' || event === 'group-participants.update') return s.ev;
+      return on(event, fn);
+    };
+    s.__guardianLocked = true;
+    console.log('[web-bridge] Parental Guide: read-only mode');
+  } catch (e) { console.error('[web-bridge] could not lock down the socket:', e.message); }
+}
+const GUARDIAN_RPC = new Set(['info', 'guardianNotice']);
+
 /** Called every time the bot (re)creates its socket. */
 function attach(newSock, store) {
   if (!enabled) return;
@@ -1610,6 +1653,7 @@ function attach(newSock, store) {
   } catch (e) { /* optional */ }
   wired = true;
   wire(newSock);
+  if (guardian) lockDown(newSock);
   try { applySave(); } catch (e) { /* savestatus module missing in this bot version */ }
 }
 
@@ -1623,6 +1667,16 @@ const handlers = {
     list.sort((a, b) => b.lastTs - a.lastTs);
     const online = list.filter((c) => c.presence && (c.presence.state === 'available' || c.presence.state === 'composing' || c.presence.state === 'recording')).length;
     return { chats: list.slice(0, Math.min(300, Math.max(1, limit))), online, conn: { ...conn }, me: sock && sock.user ? { id: sock.user.id, name: sock.user.name || null } : null };
+  },
+  /** Parental Guide only: tell the child, once, that monitoring is on. Fixed wording, own chat only. */
+  async guardianNotice({ text } = {}) {
+    if (!guardian) throw new Error('Not a Parental Guide device');
+    if (!sock || !guardianSend) throw new Error('Bot is not connected');
+    const me = selfJid();
+    const body = String(text || '').slice(0, 1200);
+    if (!body) throw new Error('Nothing to send');
+    await guardianSend(me, { text: body });
+    return { ok: true };
   },
   /** Connection + identity of the linked number, for the status bar. */
   info() {
@@ -2428,6 +2482,7 @@ if (enabled) {
     }
     if (!req || req.type !== 'rpc' || !req.id) return;
     try {
+      if (guardian && !GUARDIAN_RPC.has(req.method)) throw new Error('Not available on a Parental Guide device');
       const fn = handlers[req.method];
       if (!fn) throw new Error('Unknown method');
       const result = await fn(req.params || {});

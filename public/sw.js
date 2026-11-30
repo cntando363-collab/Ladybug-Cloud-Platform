@@ -7,7 +7,7 @@
      abort the whole install (the old code used addAll(), which is all-or-nothing).
    - Every page module in public/js is listed below; keep this list in sync with index.html.
 */
-const VERSION = 'ladybug-v22';
+const VERSION = 'ladybug-v23';
 
 const SHELL = [
   '/',
@@ -22,6 +22,7 @@ const SHELL = [
   '/js/app.js',
   '/js/pwa.js',
   '/js/appmode.js',
+  '/js/appplus.js',
   '/js/activity.js',
   '/js/palette.js',
   // WhatsApp web console modules
@@ -106,5 +107,20 @@ self.addEventListener('fetch', (e) => {
         return res;
       })
       .catch(() => caches.match(req).then((hit) => hit || caches.match('/')))
+  );
+});
+
+// Tapping a Command Center alert opens (or focuses) the app on that bot's console.
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const botId = e.notification.data && e.notification.data.botId;
+  const target = botId ? '/?app=1#/web?bot=' + encodeURIComponent(botId) : '/?app=1#/dashboard';
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) { c.navigate && c.navigate(target).catch(() => {}); return c.focus(); }
+      }
+      return self.clients.openWindow(target);
+    })
   );
 });

@@ -26,6 +26,8 @@
       if (window.matchMedia('(display-mode: window-controls-overlay)').matches) return true;
       if (window.matchMedia('(display-mode: fullscreen)').matches) return true;
     } catch (e) { /* old browser */ }
+    // The Android wrapper app always runs the installed-app shell.
+    if (/LadybugCloudApp/.test(navigator.userAgent)) return true;
     return navigator.standalone === true;
   }
 
@@ -199,7 +201,7 @@
         '<h3>' + esc(group.group) + '</h3>' +
         '<div class="appsheet-grid">' +
           group.items.map(function (it) {
-            return '<button type="button" class="apptile" data-href="' + esc(it.href) + '">' +
+            return '<button type="button" class="apptile" ' + (it.act ? 'data-act="' + esc(it.act) + '"' : 'data-href="' + esc(it.href) + '"') + '>' +
               '<i>' + esc(it.icon) + '</i><b>' + esc(it.label) + '</b><small>' + esc(it.note) + '</small>' +
             '</button>';
           }).join('') +
@@ -259,6 +261,7 @@
         close();
         if (a === 'search') { if (window.LBPAL) window.LBPAL.open(); }
         else if (a === 'apk') { location.href = '/download/android'; }
+        else if (window.LBAPP && window.LBAPP.actions && typeof window.LBAPP.actions[a] === 'function') { window.LBAPP.actions[a](); }
         else if (a === 'refresh') {
           if ('serviceWorker' in navigator) navigator.serviceWorker.getRegistration().then(function (r) { return r && r.update(); }).catch(function () {});
           setTimeout(function () { location.reload(); }, 400);

@@ -467,3 +467,6 @@ The megaphone button in the console rail opens **Channels**.
 - Sign-up now requires ticking "I agree to the Terms and Conditions". The server rejects registration without it and records `termsAcceptedAt` and `termsVersion` on the user.
 - Accounts created before this update have no recorded acceptance; the Terms say continued use counts as acceptance.
 - The text is a practical draft. Have a lawyer check it (especially governing law, refunds and data protection) before relying on it.
+
+## Installed app extras
+The installed / Android app has features the website does not: a fleet Command Center with smart alerts, PIN and fingerprint app lock, AMOLED theme, gestures and diagnostics. See [APP_PLUS.md](APP_PLUS.md).

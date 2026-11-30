@@ -50,8 +50,12 @@
   }
 
   /* ---- permission ---- */
-  function supported() { return 'Notification' in window; }
+  function iosPlugin() { var c = window.Capacitor; return c && c.Plugins && c.Plugins.LocalNotifications && /LadybugIOS/.test(navigator.userAgent || '') ? c.Plugins.LocalNotifications : null; }
+  function supported() { return 'Notification' in window || !!iosPlugin(); }
+  function permission() { return 'Notification' in window ? Notification.permission : (iosPlugin() ? 'granted' : 'unsupported'); }
   function ensurePermission() {
+    var ios = iosPlugin();
+    if (ios) return ios.requestPermissions().then(function (r) { return r.display === 'granted' ? 'granted' : 'denied'; }, function () { return 'denied'; });
     if (!supported()) return Promise.resolve('unsupported');
     if (Notification.permission !== 'default') return Promise.resolve(Notification.permission);
     try {
@@ -96,11 +100,18 @@
   /* ---- system notification ---- */
   function show(title, opts) {
     return new Promise(function (resolve) {
+      var ios = iosPlugin();
+      if (ios) {
+        ios.schedule({ notifications: [{ id: Math.floor(Math.random() * 2147483000), title: title, body: opts.body || '', extra: opts.data || {} }] }).then(resolve, resolve);
+        return;
+      }
       function fallback() {
         try { var n = new Notification(title, opts); n.onclick = function () { open(opts.data && opts.data.jid); n.close(); }; } catch (e) { /* not allowed here */ }
         resolve();
       }
-      if (navigator.serviceWorker && navigator.serviceWorker.ready) {
+      // the desktop and iOS shells use plain Notifications (their webviews have no push service worker)
+      var native = /LadybugDesktop|LadybugIOS/.test(navigator.userAgent || '');
+      if (!native && navigator.serviceWorker && navigator.serviceWorker.ready) {
         navigator.serviceWorker.ready.then(function (reg) { return reg.showNotification(title, opts); }).then(resolve, fallback);
       } else fallback();
     });
@@ -131,7 +142,7 @@
       if (p.toast && !quiet) toast(info, shown, n);
       return;
     }
-    if (!info.enabled || !supported() || Notification.permission !== 'granted' || quiet) return;
+    if (!info.enabled || !supported() || permission() !== 'granted' || quiet) return;
     var title = (info.name || 'New message') + (n > 1 ? ' (' + n + ' messages)' : '');
     var body = n > 1 ? lines[info.jid].join('\n') : shown;
     show(title, {
@@ -158,6 +169,8 @@
   }
 
   function onOpen(fn) { openFn = fn; }
+  // iOS: tapping a local notification opens its chat
+  (function () { var ios = iosPlugin(); if (ios && ios.addListener) ios.addListener('localNotificationActionPerformed', function (a) { var x = a && a.notification && a.notification.extra; if (x && x.jid) open(x.jid); }); })();
 
   // The service worker tells an already-open page which chat to show after a tap.
   if (navigator.serviceWorker) {
@@ -180,7 +193,7 @@
   /* ---- settings UI (inserted in the console profile panel) ---- */
   function settingsHtml() {
     var p = load();
-    var perm = supported() ? Notification.permission : 'unsupported';
+    var perm = supported() ? permission() : 'unsupported';
     var note = perm === 'denied' ? '<small class="wa-note">Notifications are blocked in your system or browser settings. Allow them for this site, then turn the switch on.</small>' : perm === 'unsupported' ? '<small class="wa-note">This browser cannot show system notifications. In-app alerts still work.</small>' : '';
     return '<div class="wa-set-sub" id="lbnSet">' +
       '<label class="wa-set-row"><span>Show message text</span><input type="checkbox" id="lbnPrev"' + (p.preview ? ' checked' : '') + ' /></label>' +
@@ -213,5 +226,5 @@
     };
   }
 
-  window.LBNOTIFY = { message: message, preview: preview, setUnread: setUnread, clear: clear, onOpen: onOpen, prefs: prefs, setPrefs: setPrefs, ensurePermission: ensurePermission, test: test, settingsHtml: settingsHtml, bindSettings: bindSettings, inQuietHours: inQuietHours };
+  window.LBNOTIFY = { message: message, preview: preview, setUnread: setUnread, clear: clear, onOpen: onOpen, prefs: prefs, setPrefs: setPrefs, ensurePermission: ensurePermission, supported: supported, test: test, settingsHtml: settingsHtml, bindSettings: bindSettings, inQuietHours: inQuietHours };
 })();

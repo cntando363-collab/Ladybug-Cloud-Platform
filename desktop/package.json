@@ -1,0 +1,26 @@
+{
+  "name": "ladybug-cloud-desktop",
+  "version": "1.0.0",
+  "description": "Ladybug Cloud for Windows, macOS and Linux",
+  "main": "main.js",
+  "author": "Ntandomods",
+  "license": "UNLICENSED",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder",
+    "dist:win": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux"
+  },
+  "devDependencies": { "electron": "^33.2.0", "electron-builder": "^25.1.8" },
+  "build": {
+    "appId": "cloud.ladybug.desktop",
+    "productName": "Ladybug Cloud",
+    "files": ["main.js", "preload.js", "offline.html", "app.config.json"],
+    "directories": { "buildResources": "build", "output": "dist" },
+    "win": { "target": ["nsis", "zip"], "icon": "build/icon.png" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true, "createDesktopShortcut": true },
+    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.business", "icon": "build/icon.png" },
+    "linux": { "target": ["AppImage", "deb"], "category": "Network", "icon": "build/icon.png" }
+  }
+}

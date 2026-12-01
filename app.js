@@ -2334,6 +2334,14 @@ app.get('/downloads/version.json', (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'downloads', 'version.json'));
 });
 
+// ---------------------------------------------------------------- disk cleaner
+const diskCleaner = require('./lib/disk-cleaner').create();
+diskCleaner.start();
+app.get('/api/admin/disk', requireAdmin, (req, res) => res.json(diskCleaner.status()));
+app.post('/api/admin/disk/clean', requireAdmin, (req, res) => {
+  try { res.json(diskCleaner.clean({ force: true })); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.use(express.static(path.join(__dirname, 'public')));
 
 app.get('*', (req, res) => {

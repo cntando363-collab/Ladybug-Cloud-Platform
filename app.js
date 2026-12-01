@@ -1168,7 +1168,7 @@ function referralTick() {
 
 // ---------------------------------------------------------------- user bots
 app.get('/api/bots', requireAuth, (req, res) => {
-  const list = team.botsForUser(req.user).map((b) => botView(b, req.user));
+  const list = team.botsForUser(req.user).filter((b) => !b.guardian).map((b) => botView(b, req.user));
   res.json({
     bots: list,
     limit: billing.botLimitFor(req.user),
@@ -1185,7 +1185,7 @@ const WEB_ACCOUNT_LIMIT = Math.max(1, parseInt(process.env.WEB_ACCOUNT_LIMIT || 
 const WEB_RESPECT_BOT_LIMIT = process.env.WEB_LINK_RESPECT_BOT_LIMIT === '1';
 
 function createBotFor(user, { name, sessionId }, opts = {}) {
-  const owned = db.botsForUser(user.id);
+  const owned = db.botsForUser(user.id).filter((b) => !b.guardian);
   const planLimit = billing.botLimitFor(user);
   const limit = opts.web && !WEB_RESPECT_BOT_LIMIT ? Math.max(planLimit, WEB_ACCOUNT_LIMIT) : planLimit;
   if (opts.web && owned.length >= WEB_ACCOUNT_LIMIT) {
@@ -1890,6 +1890,9 @@ app.post('/api/bots/:id/commands/:cid/rotate-secret', requireAuth, (req, res) =>
 // ---------------------------------------------------------------- linked devices (restore)
 /** Attach a saved device to an existing bot (botId) or to a brand new bot (name). Returns { code, body }. */
 function restoreDeviceFor(user, dev, { botId, name, force } = {}, opts = {}) {
+  if (db.listBots().some((x) => x.guardian && x.sessionId === dev.sessionId)) {
+    return { code: 403, body: { error: 'That number is a Parental Guide device and cannot be restored as a normal bot.' } };
+  }
   if (dev.status === 'logged_out' && !force) {
     return { code: 409, body: { error: 'WhatsApp logged this device out, so its saved session no longer works. Pair the number again to link it.', code: 'device_logged_out' } };
   }
@@ -1954,8 +1957,9 @@ function accountView(b) {
 }
 
 app.get('/api/web/accounts', requireAuth, (req, res) => {
-  const mine = db.botsForUser(req.user.id);
-  const used = new Set(mine.map((b) => b.sessionId));
+  const allMine = db.botsForUser(req.user.id);
+  const mine = allMine.filter((b) => !b.guardian);
+  const used = new Set(allMine.map((b) => b.sessionId));
   const saved = (req.user.linkedDevices || [])
     .filter((d) => d.status !== 'logged_out' && !used.has(d.sessionId))
     .map((d) => devices.view(d));
@@ -1969,6 +1973,7 @@ app.post('/api/web/accounts/link', requireAuth, (req, res) => {
   if (!job) return res.status(404).json({ error: 'Pairing job not found or expired. Start again.' });
   if (job.status !== 'ready' || !job.sessionId) return res.status(409).json({ error: 'WhatsApp has not confirmed the link yet.' });
   const existing = db.listBots().find((x) => x.sessionId === job.sessionId);
+  if (existing && existing.guardian) return res.status(409).json({ error: 'That number is a Parental Guide device and cannot be opened as a normal account.' });
   if (existing && existing.userId === req.user.id) {
     return res.json({ ok: true, account: accountView(existing), note: 'This number was already linked.' });
   }
@@ -1997,7 +2002,7 @@ app.post('/api/web/accounts/restore', requireAuth, (req, res) => {
 try {
   for (const b of db.listBots()) {
     const u = db.findUserById(b.userId);
-    if (u && b.sessionId) devices.record(u, { sessionId: b.sessionId, source: 'bot', botId: b.id });
+    if (u && b.sessionId && !b.guardian) devices.record(u, { sessionId: b.sessionId, source: 'bot', botId: b.id });
   }
 } catch (e) { console.error('[devices] backfill failed:', e.message); }
 
@@ -2332,6 +2337,25 @@ app.get(['/download/android', '/downloads/ladybug-cloud.apk'], (req, res) => {
 app.get('/downloads/version.json', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, 'public', 'downloads', 'version.json'));
+});
+
+// ---------------------------------------------------------------- Parental Guide
+const parentalGuide = require('./lib/parental');
+parentalGuide.configure({
+  email: async (userId, subject, text) => {
+    const u = db.findUserById(userId);
+    if (!u || !u.email || !mailer.validEmail(u.email)) return { ok: false };
+    return mailer.send({
+      to: u.email, subject,
+      html: mailer.layout({ title: subject, preheader: String(text).split('\n')[0].slice(0, 120), body: '<p style="margin:0;white-space:pre-line;">' + String(text).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c])) + '</p>', cta: { label: 'Open Parental Guide', url: mailer.cfg.appUrl + '/#/parental' } }),
+      text: String(text), template: 'parental',
+    });
+  },
+});
+setInterval(() => { try { parentalGuide.tick(); } catch (e) { console.error('[parental] tick failed:', e.message); } }, 60_000).unref();
+require('./lib/parental-routes').mount({
+  app, requireAuth, db, bots, devices, sessiongen, sessioninfo, pairOwners, billing, uid,
+  startBotFor, deleteBotFor, wipeSessionFolder,
 });
 
 // ---------------------------------------------------------------- disk cleaner

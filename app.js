@@ -21,6 +21,7 @@ try { console.log('[custom-commands] hook:', installer.ensureCustomCommands()); 
 try { console.log('[session-fix] hook:', installer.ensureSessionFix()); } catch (e) { console.error('[session-fix] hook failed:', e.message); }
 const sessiongen = require('./lib/sessiongen');
 const parental = require('./lib/parental');
+const bizguard = require('./lib/bizguard');
 const FileSessionStore = require('./lib/session-store');
 const billing = require('./lib/billing');
 const plans = require('./lib/plans');
@@ -132,6 +133,7 @@ function publicUser(u) {
     alertsUntil: u.alertsUntil || null,
     uptimeUntil: u.uptimeUntil || null,
     parentalUntil: u.parentalUntil || null,
+    bizguardUntil: u.bizguardUntil || null,
     apiUntil: u.apiUntil || null,
   };
 }
@@ -972,7 +974,7 @@ app.delete('/api/admin/messages/:userId', requireAdmin, (req, res) => {
 // ---------------------------------------------------------------- payment submissions
 // A user reports a transfer ("I paid"); the admin approves it in one click and the
 // plan is switched on automatically, instead of hand-editing the user row.
-const PAY_ITEMS = ['unlimited', 'autoclaim', 'slot', 'envvars', 'alerts', 'uptime', 'parental', 'api', ...plans.PAID.filter((k) => k !== 'starter'), ...billing.cfg.packs.map((p) => p.key)];
+const PAY_ITEMS = ['unlimited', 'autoclaim', 'slot', 'envvars', 'alerts', 'uptime', 'parental', 'bizguard', 'api', ...plans.PAID.filter((k) => k !== 'starter'), ...billing.cfg.packs.map((p) => p.key)];
 
 function paymentView(x) {
   const u = db.findUserById(x.userId);
@@ -1006,7 +1008,7 @@ function applyPurchase(u, item, qty) {
   if (billing.FEATURES[item]) {
     const days = billing.FEATURES[item].days();
     billing.grantFeature(u, item, days);
-    const label = { envvars: 'Custom bot settings', alerts: 'Crash alerts', uptime: 'Uptime history', parental: 'Parental Guide', api: 'API Pass' }[item];
+    const label = { envvars: 'Custom bot settings', alerts: 'Crash alerts', uptime: 'Uptime history', parental: 'Parental Guide', bizguard: 'Business Guard', api: 'API Pass' }[item];
     return `${label} for ${days} days`;
   }
   if (billing.packByKey(item)) {
@@ -1228,7 +1230,7 @@ function createBotFor(user, { name, sessionId }, opts = {}) {
     autoRestart: true,
     createdAt: new Date().toISOString(),
     status: 'stopped',
-    ...(opts.guardian ? { guardian: true } : {}),
+    ...(opts.guardian ? { guardian: true, guardianKind: opts.guardianKind === 'business' ? 'business' : 'parent' } : {}),
   };
   db.addBot(bot);
   devices.record(user, { sessionId: bot.sessionId, source: 'bot', botId: bot.id });
@@ -1246,7 +1248,7 @@ function deleteBotFor(bot) {
   if (owner && bot.sessionId) devices.record(owner, { sessionId: bot.sessionId, source: 'bot-deleted' });
   bots.stop(bot.id);
   db.deleteBot(bot.id);
-  if (bot.guardian) { try { parental.remove(bot.id); } catch (e) { /* ignore */ } if (owner) markGuardianDevice(owner, bot.sessionId); }
+  if (bot.guardian) { try { parental.remove(bot.id); } catch (e) { /* ignore */ } try { bizguard.remove(bot.id); } catch (e) { /* ignore */ } if (owner) markGuardianDevice(owner, bot.sessionId); }
   try { require('./lib/customcommands').purge(bot.id); } catch (e) { /* ignore */ }
   try { require('./lib/wa-book').purge(bot.id); } catch (e) { /* ignore */ }
   try { require('./lib/chat-archive').purge(bot.id); } catch (e) { /* ignore */ }
@@ -2015,6 +2017,7 @@ try {
 require('./lib/events').bus.on('bot', (e) => {
   if (e && e.type === 'logged_out') {
     try { parental.onLoggedOut(e.botId); } catch (err) { /* monitor is best effort */ }
+    try { bizguard.onLoggedOut(e.botId); } catch (err) { /* monitor is best effort */ }
     const b = db.findBotById(e.botId);
     if (b) devices.markLoggedOut(b.sessionId);
   }
@@ -2180,6 +2183,159 @@ app.delete('/api/parental/children/:id', requireAuth, (req, res) => {
   const name = bot.name;
   deleteBotFor(bot);
   try { activity.log(req.user.id, { type: 'security', title: 'Parental Guide device removed', detail: name }); } catch (e) { /* optional */ }
+  res.json({ ok: true });
+});
+
+// ---------------------------------------------------------------- Business Guard
+// An owner links a COMPANY-OWNED WhatsApp line (whoever holds the phone types the pairing code). The bot runs
+// read-only; lib/bizguard.js turns what it sees into response-time stats, a lead board and safety alerts.
+// Linking needs the owner to confirm the line is the business's and that staff know. See BUSINESS_GUARD.md.
+bizguard.configure({
+  notify: (userId, body) => notifyUser(userId, body),
+  email: async (userId, subject, text) => {
+    const u = db.findUserById(userId);
+    if (!u || !u.email || !u.emailVerifiedAt) return { ok: false };
+    return require('./lib/mailer').send({ to: u.email, subject, text });
+  },
+  activity: (userId, entry) => { try { activity.log(userId, entry); } catch (e) { /* optional */ } },
+});
+setInterval(() => { try { bizguard.tick(); } catch (e) { console.error('[bizguard]', e.message); } }, 60 * 1000).unref();
+
+const bizLine = (req, res) => {
+  const bot = db.findBotById(req.params.id);
+  if (!bot || !bot.guardian || bot.guardianKind !== 'business' || bot.userId !== req.user.id || !bizguard.line(bot.id)) {
+    res.status(404).json({ error: 'Business line not found' });
+    return null;
+  }
+  return bot;
+};
+
+app.get('/api/bizguard', requireAuth, (req, res) => {
+  const why = bizguard.canLink(req.user);
+  res.json({
+    info: bizguard.info(),
+    pass: bizguard.passFor(req.user),
+    canLink: !why,
+    reason: why,
+    needPass: !billing.featureActive(req.user, 'bizguard'),
+    lines: bizguard.list(req.user.id),
+  });
+});
+
+// Business lines pair with their own code (default BIZGUARD) and their own job table, so a line is never visible to the
+// normal link routes and never lands in the saved-devices list before the owner has confirmed.
+const BIZ_PAIRING_CODE = String(process.env.BIZGUARD_PAIRING_CODE || 'BIZGUARD').trim().toUpperCase();
+const bizPairs = new Map(); // jobId -> userId
+app.post('/api/bizguard/pair', requireAuth, (req, res) => {
+  const why = bizguard.canLink(req.user);
+  if (why) return res.status(402).json({ error: why, needPass: !billing.featureActive(req.user, 'bizguard') });
+  try {
+    const job = sessiongen.start((req.body || {}).phone, { pairingCode: /^[A-Z0-9]{8}$/.test(BIZ_PAIRING_CODE) ? BIZ_PAIRING_CODE : 'random' });
+    bizPairs.set(job.id, req.user.id);
+    setTimeout(() => bizPairs.delete(job.id), 30 * 60_000).unref();
+    res.json({ ok: true, job });
+  } catch (e) {
+    res.status(e.status || 500).json({ error: e.message });
+  }
+});
+app.get('/api/bizguard/pair/:id', requireAuth, (req, res) => {
+  const job = bizPairs.get(req.params.id) === req.user.id ? sessiongen.get(req.params.id) : null;
+  if (!job) return res.status(404).json({ error: 'Pairing job not found or expired.' });
+  res.json({ job });
+});
+app.delete('/api/bizguard/pair/:id', requireAuth, (req, res) => {
+  if (bizPairs.get(req.params.id) === req.user.id) { sessiongen.cancel(req.params.id); bizPairs.delete(req.params.id); }
+  res.json({ ok: true });
+});
+
+app.post('/api/bizguard/link', requireAuth, (req, res) => {
+  const b = req.body || {};
+  const why = bizguard.canLink(req.user);
+  if (why) return res.status(402).json({ error: why, needPass: !billing.featureActive(req.user, 'bizguard') });
+  try { bizguard.checkConsent(b); } catch (e) { return pgErr(res, e); }
+  const job = bizPairs.get(String(b.jobId)) === req.user.id ? sessiongen.get(String(b.jobId)) : null;
+  if (!job) return res.status(404).json({ error: 'Pairing job not found or expired. Start again.' });
+  if (job.status !== 'ready' || !job.sessionId) return res.status(409).json({ error: 'WhatsApp has not confirmed the link yet.' });
+  const info = sessioninfo.decode(job.sessionId);
+  const name = String(b.lineName || (info && info.name) || 'Business line').replace(/[<>]/g, '').trim().slice(0, 40) || 'Business line';
+  const r = createBotFor(req.user, { name, sessionId: job.sessionId }, { guardian: true, guardianKind: 'business' });
+  if (r.code !== 200) return res.status(r.code).json(r.body);
+  const bot = db.findBotById(r.body.bot.id);
+  try {
+    bizguard.enroll(req.user, bot, { ...b, lineName: name }, { ip: req.ip });
+  } catch (e) {
+    deleteBotFor(bot);
+    return pgErr(res, e);
+  }
+  const s = startBotFor(bot, req.user);
+  sessiongen.cancel(job.id);
+  bizPairs.delete(job.id);
+  try { activity.log(req.user.id, { type: 'security', title: 'Business Guard line linked', detail: name }); } catch (e) { /* optional */ }
+  res.json({ ok: true, line: bizguard.view(bizguard.line(bot.id)), start: s.code === 200 ? 'started' : (s.body && s.body.error) || 'not started' });
+});
+
+app.get('/api/bizguard/lines/:id', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  const days = Math.min(90, Math.max(1, parseInt(req.query.days, 10) || 7));
+  res.json({
+    line: bizguard.view(bizguard.line(bot.id)),
+    report: bizguard.report(bot.id, { days }),
+    events: bizguard.events(bot.id, { limit: 30 }),
+    bot: { running: bots.status(bot.id).running, status: bots.status(bot.id).status, suspendedReason: bot.suspendedReason || null },
+    categories: bizguard.info().categories,
+  });
+});
+
+app.get('/api/bizguard/lines/:id/events', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  res.json({ events: bizguard.events(bot.id, { limit: req.query.limit, minSev: parseInt(req.query.minSev, 10) || 0, cat: String(req.query.cat || ''), unacked: req.query.unacked === '1' }) });
+});
+
+app.post('/api/bizguard/lines/:id/ack', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  try { res.json({ ok: true, acknowledged: bizguard.ack(bot.id, String((req.body || {}).id || 'all')), line: bizguard.view(bizguard.line(bot.id)) }); } catch (e) { pgErr(res, e); }
+});
+
+app.put('/api/bizguard/lines/:id/settings', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  try {
+    const c = bizguard.update(bot.id, req.body || {});
+    if ((req.body || {}).lineName) db.updateBot(bot.id, { name: c.cfg.lineName });
+    res.json({ ok: true, line: bizguard.view(c) });
+  } catch (e) { pgErr(res, e); }
+});
+
+app.get('/api/bizguard/lines/:id/digest', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  res.json({ text: bizguard.digestText(bizguard.line(bot.id), req.query.kind === 'weekly' ? 'weekly' : 'daily') });
+});
+
+app.get('/api/bizguard/lines/:id/export', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  res.setHeader('Content-Disposition', `attachment; filename="business-guard-${bot.id}.json"`);
+  res.json(bizguard.exportData(bot.id));
+});
+
+app.post('/api/bizguard/lines/:id/reconnect', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  const r = bots.status(bot.id).running ? restartBotFor(bot, req.user) : startBotFor(bot, req.user);
+  res.status(r.code).json(r.body);
+});
+
+// Stop monitoring: the bot is deleted and everything collected for this line is erased.
+app.delete('/api/bizguard/lines/:id', requireAuth, (req, res) => {
+  const bot = bizLine(req, res);
+  if (!bot) return;
+  const name = bot.name;
+  deleteBotFor(bot);
+  try { activity.log(req.user.id, { type: 'security', title: 'Business Guard line removed', detail: name }); } catch (e) { /* optional */ }
   res.json({ ok: true });
 });
 
@@ -2572,7 +2728,7 @@ function botWatchdog() {
       const owner = db.findUserById(bot.userId);
       if (!owner) continue;
       // never revive a bot its owner can no longer pay for - billingTick stops those
-      const paid = bot.guardian ? billing.featureActive(owner, 'parental') : (billing.runsFree(owner) || (bot.coinPaidUntil && bot.coinPaidUntil > Date.now()) ||
+      const paid = bot.guardian ? billing.featureActive(owner, bot.guardianKind === 'business' ? 'bizguard' : 'parental') : (billing.runsFree(owner) || (bot.coinPaidUntil && bot.coinPaidUntil > Date.now()) ||
         billing.totalCoins(owner) >= billing.cfg.botCoinCost);
       if (!paid) continue;
       if (bots.revive(bot)) console.log(`[watchdog] restarted "${bot.name}" (${owner.username})`);
@@ -2623,7 +2779,7 @@ function billingTick() {
       }
       continue;
     }
-    console.log(`[billing] stopping "${bot.name}" (${owner.username}): ${bot.guardian ? 'Parental Guide pass ended' : 'out of coins'}`);
+    console.log(`[billing] stopping "${bot.name}" (${owner.username}): ${bot.guardian ? (bot.guardianKind === 'business' ? 'Business Guard' : 'Parental Guide') + ' pass ended' : 'out of coins'}`);
     bots.stop(bot.id);
     db.updateBot(bot.id, { status: 'stopped', suspendedReason: bot.guardian ? auth.reason : 'Out of coins - claim daily coins, buy a coin pack or subscribe, then press Start.' });
   }

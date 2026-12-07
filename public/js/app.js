@@ -258,9 +258,17 @@ const routes = {
   '/verify': renderVerify,
   '/reset': renderReset,
   '/feedback': renderFeedback,
+  '/parental': renderParental,
 };
 
 // Business profile, feature requests and app rating live in lb-hub.js.
+function renderParental() {
+  if (window.LBPG && window.LBPG.cleanup) window.LBPG.cleanup();
+  if (!state.user) return (location.hash = '#/login');
+  if (!window.LBPG || !window.LBPG.render) { $('#view').innerHTML = '<div class="wrap" style="padding:40px 0"><p class="muted">Parental Guide is still loading. Refresh the page.</p></div>'; return; }
+  return window.LBPG.render();
+}
+
 function renderFeedback() {
   if (!state.user) { location.hash = '#/login'; return; }
   if (window.LBHUB) return window.LBHUB.render();
@@ -311,6 +319,7 @@ function renderNav() {
     el.innerHTML = `
       <a href="#/dashboard" class="nav-link hide-sm">Dashboard</a>
       <a href="#/plans" class="nav-link hide-sm">Plan</a>
+      <a href="#/parental" class="nav-link hide-sm">Parental Guide</a>
       <a href="#/activity" class="nav-link hide-sm">Activity</a>
       <a href="#/mail" class="nav-link hide-sm">Mail</a>
       <a href="#/storage" class="nav-link hide-sm">Storage</a>
@@ -1326,6 +1335,7 @@ function openNewBot() {
     <h3>Create your bot</h3>
     <p class="sub">Pair a number in the browser, or paste an existing session ID.</p>
     <div class="alert alert-error" id="mErr"></div>
+    <div id="mPG"></div>
     <div class="field"><label>Bot Name</label><input class="input" id="mName" placeholder="My Ladybug" maxlength="40" /></div>
 
     <div id="mDevices"></div>
@@ -1351,6 +1361,14 @@ function openNewBot() {
 
   let pairTimer = null;
   let pairJob = null;
+  let pgToggle = null;
+  if (window.LBPG && $('#mPG')) {
+    pgToggle = window.LBPG.mountToggle($('#mPG'), {
+      hide: [$('#mName').closest('.field'), $('#mDevices'), $('.pair-box'), $('#mSession').closest('.field'), $('#mCreate')],
+      onDone: (res) => { closeModal(); location.hash = '#/parental?child=' + encodeURIComponent(res.child.botId); },
+      onNavigate: () => closeModal(),
+    });
+  }
   loadDevicesBox('#mDevices', { getName: () => $('#mName').value.trim(), onDone: () => { closeModal(); renderDashboard(); } });
 
   const stopPolling = () => {
@@ -1360,7 +1378,7 @@ function openNewBot() {
   const back = $('#modalBack');
   const prevClick = back.onclick;
   back.onclick = (e) => {
-    if (e.target.id === 'modalBack') { stopPolling(); pairJob && api(`/api/session/pair/${pairJob}`, { method: 'DELETE' }).catch(() => {}); }
+    if (e.target.id === 'modalBack') { stopPolling(); pgToggle && pgToggle.destroy(); pairJob && api(`/api/session/pair/${pairJob}`, { method: 'DELETE' }).catch(() => {}); }
     prevClick && prevClick(e);
   };
 

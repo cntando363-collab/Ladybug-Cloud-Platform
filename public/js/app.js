@@ -259,6 +259,7 @@ const routes = {
   '/reset': renderReset,
   '/feedback': renderFeedback,
   '/parental': renderParental,
+  '/business': renderBusiness,
 };
 
 // Business profile, feature requests and app rating live in lb-hub.js.
@@ -267,6 +268,14 @@ function renderParental() {
   if (!state.user) return (location.hash = '#/login');
   if (!window.LBPG || !window.LBPG.render) { $('#view').innerHTML = '<div class="wrap" style="padding:40px 0"><p class="muted">Parental Guide is still loading. Refresh the page.</p></div>'; return; }
   return window.LBPG.render();
+}
+
+function renderBusiness() {
+  if (window.LBBG && window.LBBG.cleanup) window.LBBG.cleanup();
+  if (window.LBPG && window.LBPG.cleanup) window.LBPG.cleanup();
+  if (!state.user) return (location.hash = '#/login');
+  if (!window.LBBG || !window.LBBG.render) { $('#view').innerHTML = '<div class="wrap" style="padding:40px 0"><p class="muted">Business Guard is still loading. Refresh the page.</p></div>'; return; }
+  return window.LBBG.render();
 }
 
 function renderFeedback() {
@@ -320,6 +329,7 @@ function renderNav() {
       <a href="#/dashboard" class="nav-link hide-sm">Dashboard</a>
       <a href="#/plans" class="nav-link hide-sm">Plan</a>
       <a href="#/parental" class="nav-link hide-sm">Parental Guide</a>
+      <a href="#/business" class="nav-link hide-sm">Business Guard</a>
       <a href="#/activity" class="nav-link hide-sm">Activity</a>
       <a href="#/mail" class="nav-link hide-sm">Mail</a>
       <a href="#/storage" class="nav-link hide-sm">Storage</a>
@@ -3480,6 +3490,7 @@ async function adminUsers(el) {
                   <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"uptime","grantFeatureDays":30}' title="Grant 30 days of Uptime history">+uptime</button>
                   <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"api","grantFeatureDays":30}' title="Grant 30 days of the API Pass">+API</button>
                   <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"parental","grantFeatureDays":30}' title="Grant 30 days of Parental Guide">+parental</button>
+                  <button class="btn btn-sm" data-ugrant="${u.id}" data-body='{"grantFeature":"bizguard","grantFeatureDays":30}' title="Grant 30 days of Business Guard">+business</button>
                   ${u.id !== state.user.id ? `<button class="btn btn-sm btn-danger" data-udel="${u.id}">Delete</button>` : ''}
                 </td>
               </tr>`).join('')}
